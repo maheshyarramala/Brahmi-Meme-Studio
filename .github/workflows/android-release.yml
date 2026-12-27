@@ -132,7 +132,6 @@ jobs:
           retention-days: 30
 
       - name: Determine release tag
-        if: github.event_name != 'push' || github.ref_type == 'tag'
         id: release
         shell: bash
         env:
@@ -141,15 +140,16 @@ jobs:
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF_TYPE" == "tag" ]]; then
             TAG="$GITHUB_REF_NAME"
-          elif [[ -n "$RELEASE_TAG_INPUT" ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && -n "$RELEASE_TAG_INPUT" ]]; then
             TAG="$RELEASE_TAG_INPUT"
-          else
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             TAG="build-$GITHUB_RUN_NUMBER"
+          else
+            TAG="main-build-$GITHUB_RUN_NUMBER"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Publish APK to GitHub Releases
-        if: github.event_name != 'push' || github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
@@ -158,12 +158,12 @@ jobs:
           body: |
             ## Brahmi Meme Studio Android APK
 
-            APK build variant: **${{ steps.package.outputs.variant }}**
+            **Build type:** ${{ steps.package.outputs.variant == 'release' && 'SIGNED RELEASE APK' || 'DEBUG TESTING APK' }}
+
+            ${{ steps.package.outputs.variant == 'release' && 'This APK was built with the configured Android signing keystore and is suitable for release testing/distribution.' || 'IMPORTANT: This APK is debug-signed for testing only. It is NOT a production-signed release APK. Configure ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD repository secrets to publish a signed release APK.' }}
 
             - Automated unit/Robolectric tests passed before packaging.
             - SHA-256 checksum is attached.
-            - A debug APK is for testing only and is not production-signed.
-            - A release APK is signed using the configured Android signing secrets.
             - Physical-device video, audio, and export validation is still required.
           files: |
             dist/*.apk
