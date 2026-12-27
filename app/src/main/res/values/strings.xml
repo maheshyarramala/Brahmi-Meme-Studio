@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Brahmi Meme Studio</string>
+    <string name="app_name_upper">BRAHMI MEME STUDIO</string>
+    <string name="home_tagline">Offline Image &amp; Video Creator</string>
+    <string name="splash_subtitle">Creative Image &amp; Multi-Track Video Studio</string>
+    <string name="create_image_meme">Image Meme</string>
+    <string name="create_video_meme">Video Meme</string>
+    <string name="browse_templates">Templates</string>
+    <string name="my_projects">My Projects</string>
+    <string name="font_studio">Font Studio</string>
+    <string name="stickers_library">Stickers</string>
+    <string name="settings_title">Settings</string>
+    <string name="export_center">Export Center</string>
+    <string name="about_brand_version">Brahmi Meme Studio • v2.0 (Batch G)</string>
+    <string name="gallery_folder_label">BrahmiMemeStudio</string>
+    <string name="share_chooser_title">Share from Brahmi Meme Studio</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Brahmi Meme Studio",
+  "description": "Brahmi Meme Studio — offline-first native Android image and multi-track video meme editor with PiP compositing, audio mixing, frame-accurate animated Telugu/Hindi/English captions, 64 editable templates, and Media3 MP4 export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,506 @@
+package com.example.feature.projects
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sort
+import androidx.compose.material.icons.rounded.Unarchive
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.core.common.formatFileSize
+import com.example.core.common.formatRelativeTime
+import com.example.core.common.formatTimeMs
+import com.example.domain.model.ExportRecord
+import com.example.domain.model.ProjectSummary
+import com.example.domain.model.ProjectType
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElectricViolet
+import com.example.ui.theme.StudioCoral
+import java.io.File
+
+@Composable
+fun ProjectsScreen(
+    projects: List<ProjectSummary>,
+    exportHistory: List<ExportRecord>,
+    onOpenProject: (ProjectSummary) -> Unit,
+    onRenameProject: (String, String) -> Unit,
+    onDuplicateProject: (String) -> Unit,
+    onToggleFavorite: (String, Boolean) -> Unit,
+    onDeleteProject: (String) -> Unit,
+    onShareExport: (ExportRecord) -> Unit,
+    onDeleteExportRecord: (String) -> Unit,
+    backupStatusMessage: String? = null,
+    onBackupToUri: (Uri) -> Unit = {},
+    onRestoreFromUri: (Uri) -> Unit = {},
+    onClearBackupStatus: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var filterTab by remember { mutableStateOf("ALL") } // ALL, FAV, IMAGE, VIDEO, COLLAGE, EXPORTS
+    var searchQuery by remember { mutableStateOf("") }
+    var sortFavoritesFirst by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<ProjectSummary?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var previewExportTarget by remember { mutableStateOf<ExportRecord?>(null) }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri -> if (uri != null) onBackupToUri(uri) }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onRestoreFromUri(uri) }
+
+    val filteredProjects = remember(projects, filterTab, searchQuery, sortFavoritesFirst) {
+        val q = searchQuery.trim().lowercase()
+        val base = when (filterTab) {
+            "FAV" -> projects.filter { it.isFavorite }
+            "IMAGE" -> projects.filter { it.type == ProjectType.IMAGE }
+            "VIDEO" -> projects.filter { it.type == ProjectType.VIDEO }
+            "COLLAGE" -> projects.filter { it.type == ProjectType.COLLAGE }
+            else -> projects
+        }.filter { proj ->
+            q.isEmpty() ||
+                proj.title.lowercase().contains(q) ||
+                proj.type.label.lowercase().contains(q)
+        }
+        if (sortFavoritesFirst) {
+            base.sortedWith(compareByDescending<ProjectSummary> { it.isFavorite }.thenByDescending { it.updatedAtMs })
+        } else {
+            base.sortedByDescending { it.updatedAtMs }
+        }
+    }
+
+    val filteredExports = remember(exportHistory, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) exportHistory
+        else exportHistory.filter {
+            it.projectTitle.lowercase().contains(q) ||
+                it.formatLabel.lowercase().contains(q)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Text(
+                text = "My Projects",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = "${projects.size} local projects • ${exportHistory.size} exports",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { backupLauncher.launch("brahmi_meme_backup.zip") },
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).testTag("projects_backup_zip_btn")
+                ) {
+                    Icon(Icons.Rounded.Archive, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Backup .zip", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                    border = BorderStroke(1.dp, ElectricViolet.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).testTag("projects_restore_zip_btn")
+                ) {
+                    Icon(Icons.Rounded.Unarchive, contentDescription = null, tint = ElectricViolet, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restore .zip", maxLines = 1)
+                }
+            }
+            if (!backupStatusMessage.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    onClick = onClearBackupStatus,
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElectricCyan.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = backupStatusMessage,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricCyan,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search projects or exports...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search projects") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().testTag("projects_search_input")
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(selected = filterTab == "ALL", onClick = { filterTab = "ALL" }, label = { Text("All") })
+                FilterChip(selected = filterTab == "FAV", onClick = { filterTab = "FAV" }, label = { Text("Favs") })
+                FilterChip(selected = filterTab == "IMAGE", onClick = { filterTab = "IMAGE" }, label = { Text("Image") })
+                FilterChip(selected = filterTab == "COLLAGE", onClick = { filterTab = "COLLAGE" }, label = { Text("Collage") })
+                FilterChip(selected = filterTab == "VIDEO", onClick = { filterTab = "VIDEO" }, label = { Text("Video") })
+                FilterChip(selected = filterTab == "EXPORTS", onClick = { filterTab = "EXPORTS" }, label = { Text("Exports") })
+                if (filterTab != "EXPORTS") {
+                    FilterChip(
+                        selected = sortFavoritesFirst,
+                        onClick = { sortFavoritesFirst = !sortFavoritesFirst },
+                        leadingIcon = { Icon(Icons.Rounded.Sort, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (sortFavoritesFirst) "Sort: Favorites" else "Sort: Newest") },
+                        modifier = Modifier.testTag("projects_sort_chip")
+                    )
+                }
+            }
+        }
+
+        if (filterTab == "EXPORTS") {
+            if (filteredExports.isEmpty()) {
+                EmptyProjectsPlaceholder(
+                    if (searchQuery.isBlank()) "No exports yet" else "No matching exports",
+                    if (searchQuery.isBlank()) "Exported PNG, JPG, WebP, and MP4 files will appear here for quick sharing."
+                    else "Try a different search term."
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredExports, key = { it.id }) { rec ->
+                        Card(
+                            onClick = { previewExportTarget = rec },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.testTag("export_card_${rec.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!rec.mimeType.startsWith("video/") && File(rec.outputPath).exists()) {
+                                        AsyncImage(
+                                            model = File(rec.outputPath),
+                                            contentDescription = rec.projectTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (rec.mimeType.startsWith("video/")) Icons.Rounded.Movie else Icons.Rounded.Image,
+                                            contentDescription = null,
+                                            tint = ElectricCyan
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(rec.projectTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        "${rec.formatLabel} • ${rec.resolutionLabel} • ${formatFileSize(rec.fileSizeBytes)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(formatRelativeTime(rec.exportedAtMs), style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                                }
+                                IconButton(onClick = { onShareExport(rec) }) {
+                                    Icon(Icons.Rounded.Share, contentDescription = "Share export", tint = ElectricViolet)
+                                }
+                                IconButton(onClick = { onDeleteExportRecord(rec.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove record", tint = StudioCoral)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            if (filteredProjects.isEmpty()) {
+                EmptyProjectsPlaceholder(
+                    if (searchQuery.isBlank()) "No projects here yet" else "No matching projects",
+                    if (searchQuery.isBlank()) "Create a meme or open a template to save projects locally with Room."
+                    else "Try clearing your search or changing the filter."
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredProjects, key = { it.id }) { proj ->
+                        Card(
+                            onClick = { onOpenProject(proj) },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.testTag("project_card_${proj.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!proj.thumbnailPath.isNullOrBlank() && File(proj.thumbnailPath).exists()) {
+                                        AsyncImage(
+                                            model = File(proj.thumbnailPath),
+                                            contentDescription = proj.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        val icon = when (proj.type) {
+                                            ProjectType.VIDEO -> Icons.Rounded.Movie
+                                            ProjectType.COLLAGE -> Icons.Rounded.GridOn
+                                            ProjectType.IMAGE -> Icons.Rounded.Image
+                                        }
+                                        val tint = when (proj.type) {
+                                            ProjectType.VIDEO -> ElectricCyan
+                                            ProjectType.COLLAGE -> StudioCoral
+                                            ProjectType.IMAGE -> ElectricViolet
+                                        }
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = tint
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = proj.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (proj.isAutosaved) {
+                                            Surface(color = ElectricCyan.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                                                Text("AUTO", style = MaterialTheme.typography.labelSmall, color = ElectricCyan, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "${proj.type.label} • ${proj.widthPx}×${proj.heightPx}" +
+                                            if (proj.type == ProjectType.VIDEO) " • ${formatTimeMs(proj.durationMs, false)}" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "Updated ${formatRelativeTime(proj.updatedAtMs)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { onToggleFavorite(proj.id, proj.isFavorite) }) {
+                                    Icon(
+                                        imageVector = if (proj.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = "Favorite",
+                                        tint = if (proj.isFavorite) StudioCoral else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = { renameTarget = proj; renameText = proj.title }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { onDuplicateProject(proj.id) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { onDeleteProject(proj.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioCoral)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (renameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Project") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    label = { Text("Project name") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    renameTarget?.let { onRenameProject(it.id, renameText) }
+                    renameTarget = null
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    val expTarget = previewExportTarget
+    if (expTarget != null) {
+        val fileExists = File(expTarget.outputPath).exists()
+        AlertDialog(
+            onDismissRequest = { previewExportTarget = null },
+            title = { Text(expTarget.projectTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (fileExists && !expTarget.mimeType.startsWith("video/")) {
+                        AsyncImage(
+                            model = File(expTarget.outputPath),
+                            contentDescription = "Preview of ${expTarget.projectTitle}",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(260.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A0D16))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF0A0D16)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(
+                                    imageVector = if (expTarget.mimeType.startsWith("video/")) Icons.Rounded.Movie else Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    if (fileExists) "Tap Share to play or send" else "File was moved or removed",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "${expTarget.formatLabel} • ${expTarget.resolutionLabel} • ${formatFileSize(expTarget.fileSizeBytes)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ElectricCyan
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onShareExport(expTarget)
+                        previewExportTarget = null
+                    },
+                    enabled = fileExists
+                ) { Text("Share") }
+            },
+            dismissButton = {
+                TextButton(onClick = { previewExportTarget = null }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun EmptyProjectsPlaceholder(title: String, subtitle: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(48.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(4.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
