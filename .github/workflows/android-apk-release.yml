@@ -62,6 +62,8 @@ jobs:
       - name: Prepare APK, checksum and release metadata
         id: package
         shell: bash
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           VERSION_NAME="$(sed -nE 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
@@ -79,8 +81,8 @@ jobs:
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
             RELEASE_TAG="${GITHUB_REF_NAME}"
-          elif [ -n "${{ inputs.release_tag }}" ]; then
-            RELEASE_TAG="${{ inputs.release_tag }}"
+          elif [ -n "$RELEASE_TAG_INPUT" ]; then
+            RELEASE_TAG="$RELEASE_TAG_INPUT"
           else
             RELEASE_TAG="v${VERSION_NAME}-build.${GITHUB_RUN_NUMBER}"
           fi
