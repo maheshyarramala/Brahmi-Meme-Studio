@@ -1,0 +1,131 @@
+name: Android APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub release tag (for example v1.0.0). Leave blank for an automatic build tag."
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Test, build and publish APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android API 37 SDK
+        run: |
+          sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          yes | sdkmanager --licenses
+
+      - name: Prepare Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit and Robolectric tests
+        run: ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon --no-configuration-cache :app:assembleDebug
+
+      - name: Build signed release APK when signing secrets are configured
+        id: package
+        shell: bash
+        run: |
+          mkdir -p dist
+
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_STORE_PASSWORD" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/my-upload-key.jks"
+            test -s "$GITHUB_WORKSPACE/my-upload-key.jks"
+
+            KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks" \
+            STORE_PASSWORD="$ANDROID_STORE_PASSWORD" \
+            KEY_PASSWORD="$ANDROID_KEY_PASSWORD" \
+              ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
+
+            cp app/build/outputs/apk/release/app-release.apk dist/Brahmi-Meme-Studio-release.apk
+            echo "variant=release" >> "$GITHUB_OUTPUT"
+          else
+            cp app/build/outputs/apk/debug/app-debug.apk dist/Brahmi-Meme-Studio-debug.apk
+            echo "variant=debug" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets are not configured. Publishing a debug-signed testing APK, not a production release APK."
+          fi
+
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Brahmi-Meme-Studio-APK
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Determine GitHub release tag
+        id: release
+        shell: bash
+        run: |
+          if [[ -n "$RELEASE_TAG_INPUT" ]]; then
+            TAG="$RELEASE_TAG_INPUT"
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="build-$GITHUB_RUN_NUMBER"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: Brahmi Meme Studio ${{ steps.release.outputs.tag }}
+          body: |
+            ## Brahmi Meme Studio Android APK
+
+            APK build variant: **${{ steps.package.outputs.variant }}**
+
+            - Automated unit/Robolectric tests were run by this workflow.
+            - APK SHA-256 checksum is included as `SHA256SUMS.txt`.
+            - A **debug** APK is for testing only and is not a production-signed release.
+            - A **release** APK is signed using the repository's configured Android signing secrets.
+            - Physical-device video, audio, and export validation must still be completed separately.
+
+            Install the APK on a compatible Android device (Android 7.0 / API 24 or newer).
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+          draft: false
+          prerelease: ${{ steps.package.outputs.variant != 'release' }}
+          fail_on_unmatched_files: true
