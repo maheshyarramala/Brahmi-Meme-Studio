@@ -455,7 +455,7 @@ fun ImageEditorScreen(
                         }
                     }
                     // Tap-to-select + live drag/pinch/rotate layer OR pinch-to-zoom canvas when no layer selected
-                    .pointerInput(isDrawMode, isCropMode, state.selectedLayerId, canvasZoom) {
+                    .pointerInput(isDrawMode, isCropMode, state.selectedLayerId) {
                         if (isDrawMode || isCropMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -473,7 +473,12 @@ fun ImageEditorScreen(
                                     if (event.changes.none { it.pressed }) break
                                     val pan = event.calculatePan()
                                     val zoom = event.calculateZoom()
-                                    val rot = event.calculateRotation()
+                                    // Rotation is a two-finger transform only. A one-finger drag must
+                                    // never introduce accidental rotation into the saved layer transform.
+                                    val activePointerCount = event.changes.count { it.pressed }
+                                    val rot = if (activePointerCount >= 2) {
+                                        event.calculateRotation().takeIf { kotlin.math.abs(it) >= 0.15f } ?: 0f
+                                    } else 0f
                                     if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
                                         if (!moved && (kotlin.math.hypot(pan.x.toDouble(), pan.y.toDouble()) > 4.0 || zoom != 1f || rot != 0f)) {
                                             moved = true
