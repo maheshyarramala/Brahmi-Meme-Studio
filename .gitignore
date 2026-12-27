@@ -17,3 +17,8 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+
+# Local Android signing credentials — never commit these files
+*.jks
+*.keystore
+*.p12
