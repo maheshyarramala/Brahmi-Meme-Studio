@@ -57,7 +57,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class MemeStudioRobolectricTest {
 
     private lateinit var context: Context
