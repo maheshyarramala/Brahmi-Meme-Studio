@@ -81,6 +81,28 @@ jobs:
           echo "::error::Unit/Robolectric tests failed after 3 attempts."
           exit 1
 
+      - name: Publish test summary
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY" || true
+          import glob, xml.etree.ElementTree as ET, os
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          if not files:
+              print("### Automated Test Results\nNo JUnit XML files found.")
+          else:
+              total = fails = errs = 0
+              print("### Automated Test Results")
+              print("| Suite | Tests | Failures | Errors |")
+              print("|---|---:|---:|---:|")
+              for p in files:
+                  r = ET.parse(p).getroot()
+                  t = int(r.attrib.get("tests", 0)); f = int(r.attrib.get("failures", 0)); e = int(r.attrib.get("errors", 0))
+                  total += t; fails += f; errs += e
+                  print(f"| {os.path.basename(p).replace('TEST-','').replace('.xml','')} | {t} | {f} | {e} |")
+              print(f"| **TOTAL** | **{total}** | **{fails}** | **{errs}** |")
+          PY
+
       - name: Generate CI debug keystore
         shell: bash
         run: |
@@ -99,34 +121,42 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Build signed release APK when signing secrets exist
+      - name: Build signed release APK and AAB when signing secrets exist
         id: package
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
+          test -s app/build/outputs/apk/debug/app-debug.apk
           if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_STORE_PASSWORD" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            trap 'rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"' EXIT
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/my-upload-key.jks"
             test -s "$GITHUB_WORKSPACE/my-upload-key.jks"
             KEYSTORE_PATH="$GITHUB_WORKSPACE/my-upload-key.jks" \
             STORE_PASSWORD="$ANDROID_STORE_PASSWORD" \
             KEY_PASSWORD="$ANDROID_KEY_PASSWORD" \
-              ./gradlew --no-daemon --stacktrace :app:assembleRelease
+              ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:bundleRelease
+            test -s app/build/outputs/apk/release/app-release.apk
+            test -s app/build/outputs/bundle/release/app-release.aab
             cp app/build/outputs/apk/release/app-release.apk dist/Brahmi-Meme-Studio-release.apk
+            cp app/build/outputs/bundle/release/app-release.aab dist/Brahmi-Meme-Studio-release.aab
             echo "variant=release" >> "$GITHUB_OUTPUT"
             echo "apk_path=dist/Brahmi-Meme-Studio-release.apk" >> "$GITHUB_OUTPUT"
+            echo "aab_path=dist/Brahmi-Meme-Studio-release.aab" >> "$GITHUB_OUTPUT"
+            sha256sum dist/*.apk dist/*.aab > dist/SHA256SUMS.txt
           else
             cp app/build/outputs/apk/debug/app-debug.apk dist/Brahmi-Meme-Studio-debug.apk
             echo "variant=debug" >> "$GITHUB_OUTPUT"
             echo "apk_path=dist/Brahmi-Meme-Studio-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "::warning::Android signing secrets are not configured; this is a debug-signed testing APK."
+            echo "::warning::Android signing secrets are not configured; this is a debug-signed testing APK (no AAB produced)."
+            sha256sum dist/*.apk > dist/SHA256SUMS.txt
           fi
-          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY" || true
 
-      - name: Upload APK artifact
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Brahmi-Meme-Studio-APK-${{ github.run_number }}
+          name: Brahmi-Meme-Studio-Android-${{ github.run_number }}
           path: dist/*
           if-no-files-found: error
           retention-days: 30
@@ -149,25 +179,23 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      - name: Publish APK to GitHub Releases
+      - name: Publish artifacts to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           target_commitish: ${{ github.sha }}
           name: Brahmi Meme Studio ${{ steps.release.outputs.tag }}
           body: |
-            ## Brahmi Meme Studio Android APK
+            ## Brahmi Meme Studio Android Release Candidate
 
-            **Build type:** ${{ steps.package.outputs.variant == 'release' && 'SIGNED RELEASE APK' || 'DEBUG TESTING APK' }}
+            **Build type:** ${{ steps.package.outputs.variant == 'release' && 'SIGNED PRODUCTION RELEASE (APK + AAB)' || 'DEBUG TESTING APK ONLY (NO SIGNED AAB)' }}
 
-            ${{ steps.package.outputs.variant == 'release' && 'This APK was built with the configured Android signing keystore and is suitable for release testing/distribution.' || 'IMPORTANT: This APK is debug-signed for testing only. It is NOT a production-signed release APK. Configure ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD repository secrets to publish a signed release APK.' }}
+            ${{ steps.package.outputs.variant == 'release' && 'Signed release APK and Google Play AAB built with configured repository signing secrets.' || 'IMPORTANT: This APK is debug-signed for testing only. It is NOT a production-signed release APK or Play Store AAB. Configure ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD repository secrets to build signed release artifacts.' }}
 
             - Automated unit/Robolectric tests passed before packaging.
-            - SHA-256 checksum is attached.
-            - Physical-device video, audio, and export validation is still required.
-          files: |
-            dist/*.apk
-            dist/SHA256SUMS.txt
+            - SHA-256 checksums attached (`SHA256SUMS.txt`).
+            - Physical-device video, audio, reverse-video, and export validation is still required before Play Store promotion.
+          files: dist/*
           draft: false
           prerelease: ${{ steps.package.outputs.variant != 'release' || (github.event_name == 'workflow_dispatch' && inputs.prerelease) }}
           fail_on_unmatched_files: true

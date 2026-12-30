@@ -59,6 +59,8 @@ data class VideoEditorUiState(
     val isImporting: Boolean = false,
     val isCropModeActive: Boolean = false,
     val isLoopPlayback: Boolean = false,
+    val reverseProgressPercent: Int? = null,
+    val reverseStageLabel: String? = null,
     val recentColors: List<Long> = emptyList(),
     val statusMessage: String? = null,
     val isSaved: Boolean = true
@@ -86,6 +88,7 @@ class VideoEditorViewModel(
     private val _animatedExportState = MutableStateFlow<ExportState?>(null)
     val animatedExportState: StateFlow<ExportState?> = _animatedExportState.asStateFlow()
     private var animatedExportJob: Job? = null
+    private var reverseJob: Job? = null
 
     private val undoStack = UndoRedoStack<VideoProjectDocument>(maxHistory = 35)
     private var autosaveJob: Job? = null
@@ -94,6 +97,8 @@ class VideoEditorViewModel(
     val uiState: StateFlow<VideoEditorUiState> = _uiState.asStateFlow()
 
     fun loadProject(project: VideoProjectDocument) {
+        autosaveJob?.cancel()
+        reverseJob?.cancel()
         undoStack.clear()
         val firstClip = project.tracks.firstOrNull { it.type == TrackType.MAIN_VIDEO }?.videoClips?.firstOrNull()?.id
         _uiState.value = VideoEditorUiState(project = project, selectedClipId = firstClip)
@@ -1099,6 +1104,7 @@ class VideoEditorViewModel(
     }
 
     fun startExport(config: VideoExportConfig, customFonts: List<AppFont>) {
+        if (exportEngine.exportState.value is ExportState.Running) return
         val doc = _uiState.value.project
         exportEngine.startVideoExport(
             project = doc,
@@ -1119,6 +1125,104 @@ class VideoEditorViewModel(
                 )
             }
         }
+    }
+
+    fun reverseSelectedClip(audioMode: com.example.core.video.ReverseAudioMode) {
+        if (reverseJob?.isActive == true) return
+        val clip = _uiState.value.selectedVideoClip ?: return
+        if (clip.isImageClip || clip.isFreezeFrame) {
+            _uiState.value = _uiState.value.copy(statusMessage = "Select a video clip to reverse")
+            return
+        }
+        val durationMs = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(0L)
+        if (!com.example.core.video.ReverseVideoEngine.isDurationSafeForOfflineReverse(durationMs)) {
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Trim or split clip to 60s or less for offline reverse"
+            )
+            return
+        }
+        playhead.setPlaying(false)
+        val outFile = java.io.File(mediaFileManager.importsDir, "reversed_${System.currentTimeMillis()}.mp4")
+        val tempDir = mediaFileManager.shareCacheDir.parentFile ?: mediaFileManager.importsDir
+        _uiState.value = _uiState.value.copy(reverseProgressPercent = 2, reverseStageLabel = "Preparing offline reverse…")
+
+        reverseJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val res = com.example.core.video.ReverseVideoEngine.reverseVideoToMp4(
+                    sourceFile = java.io.File(clip.mediaPath),
+                    outputFile = outFile,
+                    tempDir = tempDir,
+                    config = com.example.core.video.ReverseVideoEngine.ReverseConfig(
+                        trimStartMs = clip.trimStartMs,
+                        trimEndMs = clip.trimEndMs,
+                        fps = 24,
+                        maxLongSidePx = 720,
+                        audioMode = audioMode
+                    ),
+                    onProgress = { pct, stage ->
+                        _uiState.value = _uiState.value.copy(
+                            reverseProgressPercent = pct,
+                            reverseStageLabel = stage
+                        )
+                    }
+                )
+                val finalDuration = res.durationMs.coerceAtLeast(200L)
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    commit { proj ->
+                        proj.copy(
+                            tracks = proj.tracks.map { track ->
+                                track.copy(
+                                    videoClips = track.videoClips.map { c ->
+                                        if (c.id == clip.id) {
+                                            c.copy(
+                                                mediaPath = res.outputFile.absolutePath,
+                                                displayName = "${c.displayName.take(12)} (Rev)",
+                                                sourceDurationMs = finalDuration,
+                                                trimStartMs = 0L,
+                                                trimEndMs = finalDuration,
+                                                isMuted = !res.hasReversedAudio
+                                            )
+                                        } else c
+                                    }
+                                )
+                            }
+                        )
+                    }
+                    _uiState.value = _uiState.value.copy(
+                        reverseProgressPercent = null,
+                        reverseStageLabel = null,
+                        statusMessage = if (res.hasReversedAudio) {
+                            "Reversed video + audio (${res.frameCount} frames)"
+                        } else {
+                            "Reversed video (${res.frameCount} frames, muted)"
+                        }
+                    )
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                runCatching { outFile.delete() }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(
+                        reverseProgressPercent = null,
+                        reverseStageLabel = null,
+                        statusMessage = "Reverse cancelled and temp files cleaned"
+                    )
+                }
+            } catch (t: Throwable) {
+                runCatching { outFile.delete() }
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(
+                        reverseProgressPercent = null,
+                        reverseStageLabel = null,
+                        statusMessage = t.localizedMessage ?: "Reverse video failed on this codec"
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelReverse() {
+        reverseJob?.cancel()
+        reverseJob = null
     }
 
     fun startAnimatedExport(

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -40,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -83,7 +85,8 @@ internal fun VideoClipPanel(
     onAddVideo: () -> Unit,
     onAddOverlayVideo: () -> Unit,
     onAddOverlayImage: () -> Unit,
-    onOpenCutoutStudio: () -> Unit = {}
+    onOpenCutoutStudio: () -> Unit = {},
+    onOpenStickerLibrary: () -> Unit = {}
 ) {
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
@@ -94,6 +97,12 @@ internal fun VideoClipPanel(
                 FilterChip(selected = false, onClick = onAddVideo, label = { Text("+ Video") })
                 FilterChip(selected = false, onClick = onAddOverlayVideo, label = { Text("+ Video PiP") })
                 FilterChip(selected = false, onClick = onAddOverlayImage, label = { Text("+ Image PiP") })
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenStickerLibrary,
+                    label = { Text("+ My Stickers") },
+                    modifier = Modifier.testTag("video_open_sticker_library_btn")
+                )
                 FilterChip(
                     selected = false,
                     onClick = onOpenCutoutStudio,
@@ -137,12 +146,83 @@ internal fun VideoClipPanel(
                     leadingIcon = { Icon(Icons.Rounded.Audiotrack, contentDescription = null, modifier = Modifier.size(15.dp)) },
                     label = { Text("Extract Audio") }
                 )
+                var showReverseDialog by remember { mutableStateOf(false) }
+                FilterChip(
+                    selected = state.reverseProgressPercent != null,
+                    enabled = state.selectedVideoClip != null &&
+                        state.selectedVideoClip?.isImageClip == false &&
+                        state.selectedVideoClip?.isFreezeFrame == false &&
+                        state.reverseProgressPercent == null,
+                    onClick = { showReverseDialog = true },
+                    label = { Text("Reverse") },
+                    modifier = Modifier.testTag("video_reverse_clip_btn")
+                )
+                if (showReverseDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showReverseDialog = false },
+                        title = { Text("Reverse Video Clip") },
+                        text = {
+                            Text("Encodes a new reversed H.264 MP4 offline (max 60s, capped at 720p for safe memory usage). Original clip stays reversible via Undo.")
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    showReverseDialog = false
+                                    viewModel.reverseSelectedClip(com.example.core.video.ReverseAudioMode.REVERSE_AUDIO)
+                                }
+                            ) { Text("Reverse + Audio") }
+                        },
+                        dismissButton = {
+                            Row {
+                                TextButton(onClick = {
+                                    showReverseDialog = false
+                                    viewModel.reverseSelectedClip(com.example.core.video.ReverseAudioMode.MUTE)
+                                }) { Text("Mute & Reverse") }
+                                TextButton(onClick = { showReverseDialog = false }) { Text("Cancel") }
+                            }
+                        }
+                    )
+                }
                 FilterChip(
                     selected = false,
                     onClick = { viewModel.deleteSelectedItem() },
                     leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = StudioCoral, modifier = Modifier.size(15.dp)) },
                     label = { Text("Delete") }
                 )
+            }
+        }
+        val revPct = state.reverseProgressPercent
+        if (revPct != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().testTag("video_reverse_progress_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                state.reverseStageLabel ?: "Reversing video… $revPct%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { (revPct / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        TextButton(
+                            onClick = { viewModel.cancelReverse() },
+                            modifier = Modifier.testTag("video_reverse_cancel_btn")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                }
             }
         }
         val clip = state.selectedVideoClip

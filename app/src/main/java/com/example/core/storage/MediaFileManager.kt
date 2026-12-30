@@ -29,6 +29,7 @@ class MediaFileManager(private val context: Context) {
     val builtInSfxDir: File get() = File(context.filesDir, "builtin_sfx").apply { mkdirs() }
     val restoredMediaDir: File get() = File(context.filesDir, "restored_media").apply { mkdirs() }
     val cutoutsDir: File get() = File(context.filesDir, "cutouts").apply { mkdirs() }
+    val customStickersDir: File get() = File(context.filesDir, "custom_stickers").apply { mkdirs() }
     val watermarksDir: File get() = File(context.filesDir, "watermarks").apply { mkdirs() }
     val cameraDir: File get() = File(context.cacheDir, "camera").apply { mkdirs() }
     val shareCacheDir: File get() = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -179,7 +180,7 @@ class MediaFileManager(private val context: Context) {
         importsBytes = dirSize(importsDir),
         cutoutsBytes = dirSize(cutoutsDir),
         thumbnailsBytes = dirSize(thumbnailsDir),
-        otherBytes = dirSize(fontsDir) + dirSize(builtInSfxDir) + dirSize(restoredMediaDir)
+        otherBytes = dirSize(fontsDir) + dirSize(builtInSfxDir) + dirSize(restoredMediaDir) + dirSize(customStickersDir)
     )
 
     fun getAppStorageUsageBytes(): Long = getStorageBreakdown().totalBytes
@@ -198,7 +199,9 @@ class MediaFileManager(private val context: Context) {
         context.cacheDir.listFiles()?.forEach { file ->
             if (file.isFile && (file.name.startsWith("silence_") && file.name.endsWith(".wav") ||
                     file.name.startsWith("overlay_gap_") && file.name.endsWith(".png") ||
-                    file.name.startsWith("freeze_") && file.name.endsWith(".jpg"))) {
+                    file.name.startsWith("freeze_") && file.name.endsWith(".jpg") ||
+                    file.name.startsWith("reverse_") ||
+                    file.name.startsWith("chromakey_"))) {
                 file.delete()
             }
         }

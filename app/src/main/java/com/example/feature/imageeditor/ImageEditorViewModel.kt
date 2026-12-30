@@ -79,6 +79,7 @@ enum class EyedropperTarget {
 data class ImageEditorUiState(
     val document: ImageProjectDocument = ImageProjectDocument(),
     val selectedLayerId: String? = null,
+    val selectedLayerIds: Set<String> = emptySet(),
     val selectedSlotId: String? = null,
     val activeTool: String = "TEXT", // PHOTO, TEXT, DRAW, SHAPE, ADJUST, CANVAS, LAYERS
     val activeBrushStyle: BrushStyle = BrushStyle.PEN,
@@ -93,6 +94,12 @@ data class ImageEditorUiState(
     val isOverlayEraseMode: Boolean = false,
     val overlayEraseIsRestore: Boolean = false,
     val overlayEraseWidth: Float = 0.08f,
+    val isCloneStampMode: Boolean = false,
+    val cloneSourceXNorm: Float? = null,
+    val cloneSourceYNorm: Float? = null,
+    val cloneRadiusFraction: Float = 0.06f,
+    val cloneHardness: Float = 0.5f,
+    val cloneOpacity: Float = 0.9f,
     val isComparingOriginal: Boolean = false,
     val gridMode: CompositionGridMode = CompositionGridMode.OFF,
     val snapEnabled: Boolean = true,
@@ -1241,10 +1248,12 @@ class ImageEditorViewModel(
     fun nudgeSelectedLayer(dxFraction: Float, dyFraction: Float) {
         val sel = _uiState.value.selectedLayer ?: return
         if (sel.isLocked) return
+        val groupId = sel.groupId
         commitMutation(recordUndo = true) { doc ->
             doc.copy(
                 layers = doc.layers.map { l ->
-                    if (l.id == sel.id) l.withTransform(x = l.x + dxFraction, y = l.y + dyFraction) else l
+                    val shouldMove = (l.id == sel.id) || (groupId != null && l.groupId == groupId)
+                    if (shouldMove && !l.isLocked) l.withTransform(x = l.x + dxFraction, y = l.y + dyFraction) else l
                 }
             )
         }
@@ -1302,7 +1311,7 @@ class ImageEditorViewModel(
         }
     }
 
-    /** Commit a completed drag/pinch/rotate gesture in a single undoable mutation. */
+    /** Commit a completed drag/pinch/rotate gesture in a single undoable mutation (moves group siblings together). */
     fun commitLayerGestureTransform(
         layerId: String,
         dxFraction: Float,
@@ -1313,9 +1322,16 @@ class ImageEditorViewModel(
     ) {
         if (dxFraction == 0f && dyFraction == 0f && scaleFactor == 1f && rotationDelta == 0f) return
         commitMutation(recordUndo = recordUndo) { doc ->
+            val anchor = doc.layers.find { it.id == layerId } ?: return@commitMutation doc
+            val groupId = anchor.groupId
+            val targetIds = if (groupId != null) {
+                doc.layers.filter { it.groupId == groupId && !it.isLocked }.map { it.id }.toSet()
+            } else {
+                setOf(layerId)
+            }
             doc.copy(
                 layers = doc.layers.map { l ->
-                    if (l.id == layerId && !l.isLocked) {
+                    if (l.id in targetIds && !l.isLocked) {
                         l.withTransform(
                             x = l.x + dxFraction,
                             y = l.y + dyFraction,
@@ -1326,6 +1342,123 @@ class ImageEditorViewModel(
                 }
             )
         }
+    }
+
+    fun toggleMultiSelectLayer(layerId: String) {
+        _uiState.update { cur ->
+            val next = if (layerId in cur.selectedLayerIds) cur.selectedLayerIds - layerId else cur.selectedLayerIds + layerId
+            cur.copy(selectedLayerIds = next, selectedLayerId = layerId)
+        }
+    }
+
+    fun clearMultiSelect() {
+        _uiState.update { it.copy(selectedLayerIds = emptySet()) }
+    }
+
+    fun groupSelectedLayers() {
+        val state = _uiState.value
+        val candidateIds = state.selectedLayerIds.filter { id -> state.document.layers.any { it.id == id } }.toSet()
+        if (candidateIds.size < 2) {
+            _uiState.update { it.copy(statusMessage = "Select 2 or more layers to group") }
+            return
+        }
+        val newGroupId = com.example.core.common.newId("grp")
+        commitMutation(recordUndo = true) { doc ->
+            doc.copy(layers = doc.layers.map { l -> if (l.id in candidateIds) l.withGroup(newGroupId) else l })
+        }
+        _uiState.update { it.copy(selectedLayerIds = emptySet(), statusMessage = "Grouped ${candidateIds.size} layers") }
+    }
+
+    fun ungroupSelectedLayers() {
+        val state = _uiState.value
+        val targetGroupIds = buildSet {
+            state.selectedLayer?.groupId?.let { add(it) }
+            state.document.layers.filter { it.id in state.selectedLayerIds }.mapNotNull { it.groupId }.forEach { add(it) }
+        }
+        if (targetGroupIds.isEmpty()) return
+        commitMutation(recordUndo = true) { doc ->
+            doc.copy(layers = doc.layers.map { l -> if (l.groupId in targetGroupIds) l.withGroup(null) else l })
+        }
+        _uiState.update { it.copy(selectedLayerIds = emptySet(), statusMessage = "Ungrouped layers") }
+    }
+
+    fun setCloneStampMode(active: Boolean) {
+        _uiState.update {
+            it.copy(
+                isCloneStampMode = active,
+                isOverlayEraseMode = if (active) false else it.isOverlayEraseMode,
+                isEyedropperActive = if (active) false else it.isEyedropperActive,
+                statusMessage = if (active) {
+                    if (it.cloneSourceXNorm == null) "Tap the photo to set Clone source point"
+                    else "Drag on the photo to paint cloned pixels"
+                } else null
+            )
+        }
+    }
+
+    fun setCloneSourcePoint(normX: Float, normY: Float) {
+        _uiState.update {
+            it.copy(
+                cloneSourceXNorm = normX.coerceIn(0f, 1f),
+                cloneSourceYNorm = normY.coerceIn(0f, 1f),
+                statusMessage = "Source set • Now drag to clone"
+            )
+        }
+    }
+
+    fun setCloneParams(
+        radiusFraction: Float? = null,
+        hardness: Float? = null,
+        opacity: Float? = null
+    ) {
+        _uiState.update { cur ->
+            cur.copy(
+                cloneRadiusFraction = radiusFraction?.coerceIn(0.015f, 0.25f) ?: cur.cloneRadiusFraction,
+                cloneHardness = hardness?.coerceIn(0f, 1f) ?: cur.cloneHardness,
+                cloneOpacity = opacity?.coerceIn(0.1f, 1f) ?: cur.cloneOpacity
+            )
+        }
+    }
+
+    fun applyCloneStroke(pointsNorm: List<Pair<Float, Float>>) {
+        val state = _uiState.value
+        val srcX = state.cloneSourceXNorm ?: return
+        val srcY = state.cloneSourceYNorm ?: return
+        val basePath = state.document.baseImagePath ?: run {
+            _uiState.update { it.copy(statusMessage = "Import a base photo to use Clone Stamp") }
+            return
+        }
+        if (pointsNorm.isEmpty()) return
+        val params = com.example.core.rendering.CloneStampEngine.CloneParams(
+            sourceXNorm = srcX,
+            sourceYNorm = srcY,
+            radiusFraction = state.cloneRadiusFraction,
+            hardness = state.cloneHardness,
+            opacity = state.cloneOpacity
+        )
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val baseBmp = android.graphics.BitmapFactory.decodeFile(basePath)
+                    ?: error("Base photo could not be decoded")
+                val stamped = com.example.core.rendering.CloneStampEngine.applyCloneStroke(baseBmp, pointsNorm, params)
+                baseBmp.recycle()
+                val outFile = java.io.File(mediaFileManager.importsDir, "clone_${System.currentTimeMillis()}.png")
+                java.io.FileOutputStream(outFile).use { stream ->
+                    stamped.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+                }
+                stamped.recycle()
+                commitMutation(recordUndo = true) { doc ->
+                    doc.copy(baseImagePath = outFile.absolutePath)
+                }
+                _uiState.update { it.copy(statusMessage = "Clone stroke applied (Undo available)") }
+            }.onFailure {
+                _uiState.update { it.copy(statusMessage = "Clone stamp failed") }
+            }
+        }
+    }
+
+    fun addCustomStickerFromPath(filePath: String, displayName: String) {
+        addImageOverlayFromPath(filePath, displayName.ifBlank { "Custom Sticker" })
     }
 
     fun duplicateLayer(layerId: String) {
@@ -1569,6 +1702,7 @@ class ImageEditorViewModel(
     }
 
     fun exportImage(config: ImageExportConfig, customFonts: List<AppFont>) {
+        if (_uiState.value.exportState is ExportState.Running) return
         val doc = _uiState.value.document
         _uiState.value = _uiState.value.copy(exportState = ExportState.Running(20, "Rendering ${config.format.label}..."))
         viewModelScope.launch(Dispatchers.IO) {
@@ -1602,10 +1736,12 @@ class ImageEditorViewModel(
                     )
                 }
             }.onFailure { err ->
+                val message = when (err) {
+                    is OutOfMemoryError -> "Not enough memory to export at this resolution. Lower canvas size or merge layers and retry."
+                    else -> err.localizedMessage ?: "Export failed"
+                }
                 _uiState.update { cur ->
-                    cur.copy(
-                        exportState = ExportState.Error(err.localizedMessage ?: "Export failed")
-                    )
+                    cur.copy(exportState = ExportState.Error(message))
                 }
             }
         }
@@ -1618,6 +1754,7 @@ class ImageEditorViewModel(
         saveToGallery: Boolean,
         customFonts: List<AppFont>
     ) {
+        if (_uiState.value.exportState is ExportState.Running) return
         val doc = _uiState.value.document
         _uiState.update { it.copy(exportState = ExportState.Running(8, "Preparing ${format.label}...")) }
         viewModelScope.launch(Dispatchers.IO) {

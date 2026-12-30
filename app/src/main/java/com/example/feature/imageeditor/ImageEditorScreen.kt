@@ -233,6 +233,7 @@ fun ImageEditorScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var renameTitleInput by remember { mutableStateOf("") }
     var showBadgeBuilderDialog by remember { mutableStateOf(false) }
+    var showCustomStickerLibrary by remember { mutableStateOf(false) }
     var eyedropperHoverPos by remember { mutableStateOf<Offset?>(null) }
     var eyedropperHoverColor by remember { mutableStateOf<Color?>(null) }
     var isPeekingOriginal by remember { mutableStateOf(false) }
@@ -420,10 +421,14 @@ fun ImageEditorScreen(
         state.selectedLayerId,
         state.isCropModeActive,
         state.isEyedropperActive,
-        state.isOverlayEraseMode
+        state.isOverlayEraseMode,
+        state.isCloneStampMode
     ) {
         if (state.isOverlayEraseMode && (state.activeTool != "PHOTO" || state.selectedImageOverlayLayer == null)) {
             viewModel.setOverlayEraseMode(false)
+        }
+        if (state.isCloneStampMode && state.activeTool != "DRAW") {
+            viewModel.setCloneStampMode(false)
         }
         gesturePanX = 0f
         gesturePanY = 0f
@@ -741,7 +746,8 @@ fun ImageEditorScreen(
             val isEyedropper = state.isEyedropperActive
             val isCropMode = state.isCropModeActive && state.activeTool == "PHOTO"
             val selectedLayer = state.selectedLayer
-            val isOverlayEraseMode = state.isOverlayEraseMode && !isCropMode && !isEyedropper && state.selectedImageOverlayLayer != null
+            val isCloneStampMode = state.isCloneStampMode && !isCropMode && !isEyedropper && isDrawMode
+            val isOverlayEraseMode = state.isOverlayEraseMode && !isCropMode && !isEyedropper && !isCloneStampMode && state.selectedImageOverlayLayer != null
             val activeEraseOverlay = if (isOverlayEraseMode) state.selectedImageOverlayLayer else null
 
             if (isCropMode) {
@@ -975,9 +981,53 @@ fun ImageEditorScreen(
                             }
                         }
                     }
+                    // Clone Stamp gesture handler: tap to set source (or when unset), drag to paint cloned pixels
+                    .pointerInput(isCloneStampMode, state.cloneSourceXNorm, state.cloneSourceYNorm, state.cloneRadiusFraction, state.cloneHardness, state.cloneOpacity) {
+                        if (!isCloneStampMode) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val startNormX = (down.position.x / w).coerceIn(0f, 1f)
+                            val startNormY = (down.position.y / h).coerceIn(0f, 1f)
+                            if (state.cloneSourceXNorm == null || state.cloneSourceYNorm == null) {
+                                viewModel.setCloneSourcePoint(startNormX, startNormY)
+                                return@awaitEachGesture
+                            }
+                            val pts = mutableListOf(startNormX to startNormY)
+                            activeCursorPos = down.position
+                            var moved = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
+                                if (pressed.size >= 2) {
+                                    pts.clear()
+                                    activeCursorPos = null
+                                    break
+                                }
+                                val c = pressed.first()
+                                c.consume()
+                                val nx = (c.position.x / w).coerceIn(0f, 1f)
+                                val ny = (c.position.y / h).coerceIn(0f, 1f)
+                                if (kotlin.math.hypot(nx - startNormX, ny - startNormY) > 0.01f) {
+                                    moved = true
+                                }
+                                pts.add(nx to ny)
+                                activeCursorPos = c.position
+                            }
+                            activeCursorPos = null
+                            if (moved && pts.size >= 2) {
+                                viewModel.applyCloneStroke(pts)
+                            } else if (!moved) {
+                                viewModel.setCloneSourcePoint(startNormX, startNormY)
+                            }
+                        }
+                    }
                     // Zero-slop drawing gesture handler in DRAW mode (2-finger pinch-zoom & pan cancels accidental stroke)
-                    .pointerInput(isDrawMode, isEyedropper, isOverlayEraseMode, state.activeBrushStyle, state.activeBrushColorHex, state.activeBrushWidth, state.activeBrushOpacity) {
-                        if (!isDrawMode || isEyedropper || isOverlayEraseMode) return@pointerInput
+                    .pointerInput(isDrawMode, isEyedropper, isOverlayEraseMode, isCloneStampMode, state.activeBrushStyle, state.activeBrushColorHex, state.activeBrushWidth, state.activeBrushOpacity) {
+                        if (!isDrawMode || isEyedropper || isOverlayEraseMode || isCloneStampMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
@@ -1059,8 +1109,8 @@ fun ImageEditorScreen(
                         }
                     }
                     // Tap-to-select + live drag/pinch/rotate layer OR pinch-to-zoom canvas when no layer selected
-                    .pointerInput(isDrawMode, isEyedropper, isCropMode, isOverlayEraseMode, state.selectedLayerId) {
-                        if (isDrawMode || isEyedropper || isCropMode || isOverlayEraseMode) return@pointerInput
+                    .pointerInput(isDrawMode, isEyedropper, isCropMode, isOverlayEraseMode, isCloneStampMode, state.selectedLayerId) {
+                        if (isDrawMode || isEyedropper || isCropMode || isOverlayEraseMode || isCloneStampMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (down.isConsumed || isDraggingHandle) return@awaitEachGesture
@@ -1336,7 +1386,7 @@ fun ImageEditorScreen(
 
                 // Interactive razor-sharp corner & edge drag resize handles (Canva/CapCut style)
                 val selBounds = activeLayerBounds
-                if (selectedLayer != null && selBounds != null && !isDrawMode && !isCropMode && !isEyedropper && !isOverlayEraseMode && !state.isComparingOriginal && !isPeekingOriginal && selectedLayer.isVisible && selectedLayer !is DrawingLayer) {
+                if (selectedLayer != null && selBounds != null && !isDrawMode && !isCropMode && !isEyedropper && !isOverlayEraseMode && !isCloneStampMode && !state.isComparingOriginal && !isPeekingOriginal && selectedLayer.isVisible && selectedLayer !is DrawingLayer) {
                     LayerSelectionHandlesOverlay(
                         selectedLayer = selectedLayer,
                         bounds = selBounds,
@@ -1664,6 +1714,14 @@ fun ImageEditorScreen(
                             drawCircle(color = Color.White, radius = 6f, center = edPos, style = Stroke(width = 2f))
                             drawCircle(color = Color.Black, radius = 8f, center = edPos, style = Stroke(width = 1f))
                         }
+                        if (isCloneStampMode && state.cloneSourceXNorm != null && state.cloneSourceYNorm != null) {
+                            val sx = state.cloneSourceXNorm * size.width
+                            val sy = state.cloneSourceYNorm * size.height
+                            drawCircle(color = Color.Black.copy(alpha = 0.7f), radius = 15f, center = Offset(sx, sy), style = Stroke(width = 3.5f))
+                            drawCircle(color = ElectricCyan, radius = 15f, center = Offset(sx, sy), style = Stroke(width = 2f))
+                            drawLine(ElectricCyan, Offset(sx - 22f, sy), Offset(sx + 22f, sy), strokeWidth = 1.6f)
+                            drawLine(ElectricCyan, Offset(sx, sy - 22f), Offset(sx, sy + 22f), strokeWidth = 1.6f)
+                        }
                     }
                     if (edPos != null && edCol != null) {
                         val rgb = (edCol.red * 255).toInt().shl(16) or
@@ -1841,7 +1899,7 @@ fun ImageEditorScreen(
             }
 
             // Layer-anchored one-finger rotate handle pill (hidden during erase/crop/draw so it never blocks touches)
-            if (!isCropMode && !isDrawMode && !isEyedropper && !isOverlayEraseMode && !isDraggingHandle && selectedLayer != null && !selectedLayer.isLocked && selectedLayer !is DrawingLayer) {
+            if (!isCropMode && !isDrawMode && !isEyedropper && !isOverlayEraseMode && !isCloneStampMode && !isDraggingHandle && selectedLayer != null && !selectedLayer.isLocked && selectedLayer !is DrawingLayer) {
                 LayerRotateHandleKnob(
                     selectedLayer = selectedLayer,
                     containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f),
@@ -2079,6 +2137,7 @@ fun ImageEditorScreen(
                                 cameraLauncher.launch(uri)
                             },
                             onOpenCutoutStudio = onOpenCutoutStudio,
+                            onOpenStickerLibrary = { showCustomStickerLibrary = true },
                             onInsertCutout = { item ->
                                 viewModel.addImageOverlayFromPath(item.file.absolutePath, item.name)
                             },
@@ -2159,6 +2218,15 @@ fun ImageEditorScreen(
             onStampBadge = { cfg ->
                 viewModel.stampWatermarkBadge(cfg)
                 showBadgeBuilderDialog = false
+            }
+        )
+    }
+
+    if (showCustomStickerLibrary) {
+        CustomStickerLibraryDialog(
+            onDismiss = { showCustomStickerLibrary = false },
+            onSelectSticker = { asset ->
+                viewModel.addCustomStickerFromPath(asset.filePath, asset.name)
             }
         )
     }

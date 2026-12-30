@@ -132,6 +132,7 @@ fun VideoEditorScreen(
     val exportState by viewModel.exportState.collectAsStateWithLifecycle()
     val animatedExportState by viewModel.animatedExportState.collectAsStateWithLifecycle()
     var showExportSheet by remember { mutableStateOf(false) }
+    var showStickerLibrary by remember { mutableStateOf(false) }
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
@@ -753,7 +754,8 @@ fun VideoEditorScreen(
                             onAddVideo = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
                             onAddOverlayVideo = { videoOverlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
                             onAddOverlayImage = { imageOverlayPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            onOpenCutoutStudio = onOpenCutoutStudio
+                            onOpenCutoutStudio = onOpenCutoutStudio,
+                            onOpenStickerLibrary = { showStickerLibrary = true }
                         )
                         "TEXT" -> VideoTextPanel(state, viewModel, fonts)
                         "AUDIO" -> VideoAudioPanel(
@@ -859,6 +861,15 @@ fun VideoEditorScreen(
             onCancelExport = { viewModel.cancelExport() },
             onShare = onShareFile,
             onDismiss = { showExportSheet = false }
+        )
+    }
+
+    if (showStickerLibrary) {
+        com.example.feature.imageeditor.CustomStickerLibraryDialog(
+            onDismiss = { showStickerLibrary = false },
+            onSelectSticker = { asset ->
+                viewModel.addImageClipFromPath(asset.filePath, asset.name, asOverlay = true)
+            }
         )
     }
 }

@@ -122,6 +122,10 @@ object ProjectSerializer {
             put("colorPopEnabled", doc.baseAdjustments.colorPopEnabled)
             put("colorPopHueDeg", doc.baseAdjustments.colorPopHueDeg.toDouble())
             put("colorPopToleranceDeg", doc.baseAdjustments.colorPopToleranceDeg.toDouble())
+            if (doc.baseAdjustments.curvesMaster.isNotBlank()) put("curvesMaster", doc.baseAdjustments.curvesMaster)
+            if (doc.baseAdjustments.curvesRed.isNotBlank()) put("curvesRed", doc.baseAdjustments.curvesRed)
+            if (doc.baseAdjustments.curvesGreen.isNotBlank()) put("curvesGreen", doc.baseAdjustments.curvesGreen)
+            if (doc.baseAdjustments.curvesBlue.isNotBlank()) put("curvesBlue", doc.baseAdjustments.curvesBlue)
         }
         root.put("baseAdjustments", adj)
 
@@ -137,6 +141,7 @@ object ProjectSerializer {
             obj.put("opacity", layer.opacity.toDouble())
             obj.put("isVisible", layer.isVisible)
             obj.put("isLocked", layer.isLocked)
+            if (!layer.groupId.isNullOrBlank()) obj.put("groupId", layer.groupId)
             when (layer) {
                 is TextLayer -> {
                     obj.put("layerType", "TEXT")
@@ -340,7 +345,11 @@ object ProjectSerializer {
                 duotoneLightHex = adjObj.optLong("duotoneLightHex", 0xFFFFD43BL),
                 colorPopEnabled = adjObj.optBoolean("colorPopEnabled", false),
                 colorPopHueDeg = adjObj.optDouble("colorPopHueDeg", 0.0).toFloat().coerceIn(0f, 360f),
-                colorPopToleranceDeg = adjObj.optDouble("colorPopToleranceDeg", 32.0).toFloat().coerceIn(10f, 90f)
+                colorPopToleranceDeg = adjObj.optDouble("colorPopToleranceDeg", 32.0).toFloat().coerceIn(10f, 90f),
+                curvesMaster = adjObj.optString("curvesMaster", ""),
+                curvesRed = adjObj.optString("curvesRed", ""),
+                curvesGreen = adjObj.optString("curvesGreen", ""),
+                curvesBlue = adjObj.optString("curvesBlue", "")
             )
         } else ImageAdjustments()
 
@@ -358,12 +367,13 @@ object ProjectSerializer {
                 val opacity = obj.optDouble("opacity", 1.0).toFloat()
                 val vis = obj.optBoolean("isVisible", true)
                 val locked = obj.optBoolean("isLocked", false)
+                val groupId = obj.optString("groupId", "").takeIf { it.isNotBlank() && it != "null" }
                 when (obj.optString("layerType")) {
                     "TEXT" -> layers.add(
                         TextLayer(
                             id = id, name = name, text = obj.optString("text", ""),
                             x = x, y = y, scale = scale, rotationDeg = rot, opacity = opacity,
-                            isVisible = vis, isLocked = locked,
+                            isVisible = vis, isLocked = locked, groupId = groupId,
                             fontId = obj.optString("fontId", "anton"),
                             fontSizePx = obj.optDouble("fontSizePx", 72.0).toFloat(),
                             fontWeight = obj.optInt("fontWeight", 700),
@@ -408,7 +418,7 @@ object ProjectSerializer {
                         StickerLayer(
                             id = id, name = name, stickerId = obj.optString("stickerId"),
                             x = x, y = y, scale = scale, rotationDeg = rot, opacity = opacity,
-                            isVisible = vis, isLocked = locked,
+                            isVisible = vis, isLocked = locked, groupId = groupId,
                             baseSizeFraction = obj.optDouble("baseSizeFraction", 0.22).toFloat()
                         )
                     )
@@ -417,7 +427,7 @@ object ProjectSerializer {
                             id = id, name = name,
                             kind = enumOrDefault(obj.optString("kind"), ShapeKind.SPEECH_ROUND),
                             x = x, y = y, scale = scale, rotationDeg = rot, opacity = opacity,
-                            isVisible = vis, isLocked = locked,
+                            isVisible = vis, isLocked = locked, groupId = groupId,
                             widthFraction = obj.optDouble("widthFraction", 0.36).toFloat(),
                             heightFraction = obj.optDouble("heightFraction", 0.18).toFloat(),
                             fillColorHex = obj.optLong("fillColorHex", 0xFFFFFFFF),
@@ -434,7 +444,7 @@ object ProjectSerializer {
                             id = id, name = name,
                             imageUriOrPath = obj.optString("imageUriOrPath"),
                             x = x, y = y, scale = scale, rotationDeg = rot, opacity = opacity,
-                            isVisible = vis, isLocked = locked,
+                            isVisible = vis, isLocked = locked, groupId = groupId,
                             widthFraction = obj.optDouble("widthFraction", 0.38).toFloat(),
                             cornerRadiusPx = obj.optDouble("cornerRadiusPx", 16.0).toFloat(),
                             borderColorHex = obj.optLong("borderColorHex", 0L),
@@ -525,7 +535,7 @@ object ProjectSerializer {
                                 name = name,
                                 strokes = strokes,
                                 x = x, y = y, scale = scale, rotationDeg = rot, opacity = opacity,
-                                isVisible = vis, isLocked = locked
+                                isVisible = vis, isLocked = locked, groupId = groupId
                             )
                         )
                     }

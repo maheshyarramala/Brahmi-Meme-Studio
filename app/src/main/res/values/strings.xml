@@ -11,7 +11,7 @@
     <string name="stickers_library">Stickers</string>
     <string name="settings_title">Settings</string>
     <string name="export_center">Export Center</string>
-    <string name="about_brand_version">Brahmi Meme Studio • v2.0 (Batch G)</string>
+    <string name="about_brand_version">Brahmi Meme Studio • v1.0.0-rc1</string>
     <string name="gallery_folder_label">BrahmiMemeStudio</string>
     <string name="share_chooser_title">Share from Brahmi Meme Studio</string>
 </resources>

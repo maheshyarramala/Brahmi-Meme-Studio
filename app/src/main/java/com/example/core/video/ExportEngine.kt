@@ -8,11 +8,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.SpeedParameters
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.Crop
@@ -543,6 +546,8 @@ class ExportEngine(
             )
         }
 
+        val clampedSpeed = clip.speed.coerceIn(0.25f, 4.0f)
+        val applySpeed = !isStill && isSpeedModified(clampedSpeed)
         return EditedMediaItem.Builder(mediaItem)
             .setRemoveAudio(removeAudio)
             .setEffects(Effects(audioProcessors, videoEffects))
@@ -550,6 +555,9 @@ class ExportEngine(
                 if (isStill || clip.isFreezeFrame) {
                     setDurationUs(clip.effectiveDurationMs * 1000L)
                     setFrameRate(fps)
+                } else if (applySpeed) {
+                    // Synchronizes video frame timing and audio tempo with pitch preservation via Media3 Sonic.
+                    setSpeed(createConstantSpeedParameters(clampedSpeed))
                 }
             }
             .build()
@@ -692,6 +700,27 @@ class ExportEngine(
             val evenW = (rawW.coerceAtLeast(64) / 2) * 2
             val evenH = (rawH.coerceAtLeast(64) / 2) * 2
             return evenW to evenH
+        }
+
+        /** True when clip speed meaningfully differs from 1.0x realtime playback. */
+        fun isSpeedModified(speed: Float): Boolean =
+            speed.isFinite() && kotlin.math.abs(speed.coerceIn(0.25f, 4.0f) - 1f) > 0.02f
+
+        /** Returns the exact exported clip duration in microseconds after applying speed. */
+        fun computeSpeedAdjustedDurationUs(trimStartMs: Long, trimEndMs: Long, speed: Float): Long {
+            val rawMs = (trimEndMs - trimStartMs).coerceAtLeast(150L)
+            val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.25f, 4.0f) else 1f
+            return kotlin.math.round((rawMs * 1000.0) / safeSpeed.toDouble()).toLong().coerceAtLeast(100_000L)
+        }
+
+        /** Creates Media3 SpeedParameters applying a constant speed with pitch preservation. */
+        fun createConstantSpeedParameters(speed: Float): SpeedParameters {
+            val safeSpeed = if (speed.isFinite()) speed.coerceIn(0.25f, 4.0f) else 1f
+            val provider = object : SpeedProvider {
+                override fun getSpeed(timeUs: Long): Float = safeSpeed
+                override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+            }
+            return SpeedParameters(provider, true)
         }
     }
 }

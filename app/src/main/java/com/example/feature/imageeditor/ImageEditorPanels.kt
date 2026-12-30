@@ -67,6 +67,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
@@ -980,6 +981,13 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                     modifier = Modifier.testTag("draw_eyedropper_btn")
                 )
                 FilterChip(
+                    selected = state.isCloneStampMode,
+                    onClick = { viewModel.setCloneStampMode(!state.isCloneStampMode) },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = "Clone Stamp", modifier = Modifier.size(16.dp)) },
+                    label = { Text("Clone", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("draw_clone_stamp_btn")
+                )
+                FilterChip(
                     selected = false,
                     enabled = strokeCount > 0,
                     onClick = { viewModel.undoLastStroke() },
@@ -1000,6 +1008,54 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                     label = { Text("Clear", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("draw_clear_btn")
                 )
+            }
+            if (state.isCloneStampMode) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (state.cloneSourceXNorm == null) "Clone Stamp: Tap photo to set source"
+                                else "Clone Stamp: Drag photo to paint",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            if (state.cloneSourceXNorm != null) {
+                                TextButton(onClick = { viewModel.setCloneStampMode(true); viewModel.setCloneSourcePoint(0.5f, 0.5f) }) {
+                                    Text("Center Src", maxLines = 1)
+                                }
+                            }
+                        }
+                        Text("Size: ${(state.cloneRadiusFraction * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = state.cloneRadiusFraction,
+                            onValueChange = { viewModel.setCloneParams(radiusFraction = it) },
+                            valueRange = 0.02f..0.22f
+                        )
+                        Text("Hardness: ${(state.cloneHardness * 100).toInt()}%  •  Opacity: ${(state.cloneOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Slider(
+                                value = state.cloneHardness,
+                                onValueChange = { viewModel.setCloneParams(hardness = it) },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Slider(
+                                value = state.cloneOpacity,
+                                onValueChange = { viewModel.setCloneParams(opacity = it) },
+                                valueRange = 0.1f..1f,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
             }
             val brushScroll = rememberScrollState()
             Row(
@@ -1404,6 +1460,7 @@ internal fun PhotoToolPanel(
     onPickOverlayPhoto: () -> Unit,
     onCameraCapture: () -> Unit,
     onOpenCutoutStudio: (String?) -> Unit = {},
+    onOpenStickerLibrary: () -> Unit = {},
     onInsertCutout: (CutoutItem) -> Unit = {},
     onPickSlotPhoto: (String) -> Unit = {}
 ) {
@@ -1625,6 +1682,16 @@ internal fun PhotoToolPanel(
                     Spacer(Modifier.width(5.dp))
                     Text("Cutout / BG", color = MaterialTheme.colorScheme.secondary, maxLines = 1)
                 }
+            }
+            Spacer(Modifier.height(6.dp))
+            Button(
+                onClick = onOpenStickerLibrary,
+                modifier = Modifier.fillMaxWidth().testTag("photo_open_sticker_library_btn"),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                Icon(Icons.Rounded.Category, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("My Custom Stickers (PNG / WebP)", color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
             }
         }
         if (cutouts.isNotEmpty()) {
@@ -2163,7 +2230,8 @@ internal fun AdjustToolPanel(
         adj.vignette > 0.01f || adj.grain > 0.01f ||
         adj.blurRadius > 0.1f || adj.scrimMode != GradientScrimMode.NONE ||
         kotlin.math.abs(adj.straightenAngleDeg) > 0.1f ||
-        adj.duotoneEnabled || adj.colorPopEnabled
+        adj.duotoneEnabled || adj.colorPopEnabled ||
+        com.example.core.rendering.RgbCurvesEngine.hasAnyActiveCurve(adj.curvesMaster, adj.curvesRed, adj.curvesGreen, adj.curvesBlue)
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2202,7 +2270,11 @@ internal fun AdjustToolPanel(
                                         scrimColorHex = 0xFF000000L,
                                         straightenAngleDeg = 0f,
                                         duotoneEnabled = false,
-                                        colorPopEnabled = false
+                                        colorPopEnabled = false,
+                                        curvesMaster = "",
+                                        curvesRed = "",
+                                        curvesGreen = "",
+                                        curvesBlue = ""
                                     )
                                 }
                             },
@@ -2534,6 +2606,12 @@ internal fun AdjustToolPanel(
                     defaultValue = 32f
                 )
             }
+            Spacer(Modifier.height(6.dp))
+            CurvesEditorCard(
+                adjustments = adj,
+                onBeginUndo = { viewModel.beginGestureUndo() },
+                onUpdateCurves = { transform -> viewModel.updateAdjustments(transform) }
+            )
         }
     }
     if (showSaveLookDialog) {
@@ -3087,6 +3165,30 @@ internal fun LayersToolPanel(
                         modifier = Modifier.testTag("layers_merge_visible_btn")
                     )
                 }
+                if (state.selectedLayerIds.size >= 2) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { viewModel.groupSelectedLayers() },
+                        label = { Text("Group (${state.selectedLayerIds.size})", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_group_btn")
+                    )
+                }
+                if (state.selectedLayer?.groupId != null || layers.any { it.id in state.selectedLayerIds && it.groupId != null }) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.ungroupSelectedLayers() },
+                        label = { Text("Ungroup", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_ungroup_btn")
+                    )
+                }
+                if (state.selectedLayerIds.isNotEmpty()) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.clearMultiSelect() },
+                        label = { Text("Clear Sel", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_clear_multiselect_btn")
+                    )
+                }
                 if (selId != null) {
                     FilterChip(
                         selected = false,
@@ -3199,6 +3301,7 @@ internal fun LayersToolPanel(
         }
         itemsIndexed(layers, key = { _, l -> l.id }) { _, layer ->
             val selected = layer.id == state.selectedLayerId
+            val multiSelected = layer.id in state.selectedLayerIds
             val typeIcon = when (layer) {
                 is com.example.domain.model.TextLayer -> Icons.Rounded.TextFields
                 is com.example.domain.model.ImageOverlayLayer -> Icons.Rounded.Image
@@ -3217,8 +3320,16 @@ internal fun LayersToolPanel(
             Surface(
                 onClick = { viewModel.selectLayer(layer.id) },
                 shape = RoundedCornerShape(12.dp),
-                color = if (selected) ElectricViolet.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.secondary) else null
+                color = when {
+                    multiSelected -> ElectricCyan.copy(alpha = 0.20f)
+                    selected -> ElectricViolet.copy(alpha = 0.22f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = when {
+                    multiSelected -> BorderStroke(1.5.dp, ElectricCyan)
+                    selected -> BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+                    else -> null
+                }
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -3280,7 +3391,7 @@ internal fun LayersToolPanel(
                         }
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            layer.name,
+                            if (layer.groupId != null) "⫍ ${layer.name}" else layer.name,
                             style = MaterialTheme.typography.titleSmall,
                             color = if (layer.isVisible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             maxLines = 1,
@@ -3292,6 +3403,14 @@ internal fun LayersToolPanel(
                                     renameDraft = layer.name
                                 }
                         )
+                        IconButton(onClick = { viewModel.toggleMultiSelectLayer(layer.id) }) {
+                            Icon(
+                                if (multiSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = "Multi-select layer for grouping",
+                                tint = if (multiSelected) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         IconButton(onClick = {
                             renameTarget = layer
                             renameDraft = layer.name

@@ -110,7 +110,11 @@ data class ImageAdjustments(
     val duotoneLightHex: Long = 0xFFFFD43BL,
     val colorPopEnabled: Boolean = false,
     val colorPopHueDeg: Float = 0f,     // 0f..360f
-    val colorPopToleranceDeg: Float = 32f // 10f..90f
+    val colorPopToleranceDeg: Float = 32f, // 10f..90f
+    val curvesMaster: String = "",
+    val curvesRed: String = "",
+    val curvesGreen: String = "",
+    val curvesBlue: String = ""
 )
 
 /**
@@ -127,6 +131,7 @@ sealed class MemeLayer {
     abstract val opacity: Float
     abstract val isVisible: Boolean
     abstract val isLocked: Boolean
+    abstract val groupId: String?
 
     abstract fun withTransform(
         x: Float = this.x,
@@ -139,6 +144,7 @@ sealed class MemeLayer {
     abstract fun withVisibility(visible: Boolean): MemeLayer
     abstract fun withLock(locked: Boolean): MemeLayer
     abstract fun withName(name: String): MemeLayer
+    abstract fun withGroup(groupId: String?): MemeLayer
     abstract fun duplicateWithNewId(): MemeLayer
 }
 
@@ -153,6 +159,7 @@ data class TextLayer(
     override val opacity: Float = 1f,
     override val isVisible: Boolean = true,
     override val isLocked: Boolean = false,
+    override val groupId: String? = null,
     val fontId: String = "anton",
     val fontSizePx: Float = 74f,
     val fontWeight: Int = 700,
@@ -206,9 +213,11 @@ data class TextLayer(
     override fun withVisibility(visible: Boolean): MemeLayer = copy(isVisible = visible)
     override fun withLock(locked: Boolean): MemeLayer = copy(isLocked = locked)
     override fun withName(name: String): MemeLayer = copy(name = name)
+    override fun withGroup(groupId: String?): MemeLayer = copy(groupId = groupId)
     override fun duplicateWithNewId(): MemeLayer = copy(
         id = newId("txt"),
         name = "$name Copy",
+        groupId = null,
         x = (x + 0.04f).coerceAtMost(0.95f),
         y = (y + 0.04f).coerceAtMost(0.95f)
     )
@@ -225,6 +234,7 @@ data class StickerLayer(
     override val opacity: Float = 1f,
     override val isVisible: Boolean = true,
     override val isLocked: Boolean = false,
+    override val groupId: String? = null,
     val baseSizeFraction: Float = 0.22f
 ) : MemeLayer() {
     override fun withTransform(
@@ -240,9 +250,11 @@ data class StickerLayer(
     override fun withVisibility(visible: Boolean): MemeLayer = copy(isVisible = visible)
     override fun withLock(locked: Boolean): MemeLayer = copy(isLocked = locked)
     override fun withName(name: String): MemeLayer = copy(name = name)
+    override fun withGroup(groupId: String?): MemeLayer = copy(groupId = groupId)
     override fun duplicateWithNewId(): MemeLayer = copy(
         id = newId("stk"),
         name = "$name Copy",
+        groupId = null,
         x = (x + 0.05f).coerceAtMost(0.95f),
         y = (y + 0.05f).coerceAtMost(0.95f)
     )
@@ -259,6 +271,7 @@ data class ShapeLayer(
     override val opacity: Float = 1f,
     override val isVisible: Boolean = true,
     override val isLocked: Boolean = false,
+    override val groupId: String? = null,
     val widthFraction: Float = 0.36f,
     val heightFraction: Float = 0.18f,
     val fillColorHex: Long = 0xFFFFFFFF,
@@ -282,9 +295,11 @@ data class ShapeLayer(
     override fun withVisibility(visible: Boolean): MemeLayer = copy(isVisible = visible)
     override fun withLock(locked: Boolean): MemeLayer = copy(isLocked = locked)
     override fun withName(name: String): MemeLayer = copy(name = name)
+    override fun withGroup(groupId: String?): MemeLayer = copy(groupId = groupId)
     override fun duplicateWithNewId(): MemeLayer = copy(
         id = newId("shp"),
         name = "$name Copy",
+        groupId = null,
         x = (x + 0.05f).coerceAtMost(0.95f),
         y = (y + 0.05f).coerceAtMost(0.95f)
     )
@@ -321,6 +336,7 @@ data class ImageOverlayLayer(
     override val opacity: Float = 1f,
     override val isVisible: Boolean = true,
     override val isLocked: Boolean = false,
+    override val groupId: String? = null,
     val widthFraction: Float = 0.38f,
     val cornerRadiusPx: Float = 16f,
     val borderColorHex: Long = 0x00000000,
@@ -363,9 +379,11 @@ data class ImageOverlayLayer(
     override fun withVisibility(visible: Boolean): MemeLayer = copy(isVisible = visible)
     override fun withLock(locked: Boolean): MemeLayer = copy(isLocked = locked)
     override fun withName(name: String): MemeLayer = copy(name = name)
+    override fun withGroup(groupId: String?): MemeLayer = copy(groupId = groupId)
     override fun duplicateWithNewId(): MemeLayer = copy(
         id = newId("img"),
         name = "$name Copy",
+        groupId = null,
         x = (x + 0.05f).coerceAtMost(0.95f),
         y = (y + 0.05f).coerceAtMost(0.95f)
     )
@@ -406,7 +424,8 @@ data class DrawingLayer(
     override val rotationDeg: Float = 0f,
     override val opacity: Float = 1f,
     override val isVisible: Boolean = true,
-    override val isLocked: Boolean = false
+    override val isLocked: Boolean = false,
+    override val groupId: String? = null
 ) : MemeLayer() {
     override fun withTransform(
         x: Float, y: Float, scale: Float, rotationDeg: Float, opacity: Float
@@ -421,9 +440,11 @@ data class DrawingLayer(
     override fun withVisibility(visible: Boolean): MemeLayer = copy(isVisible = visible)
     override fun withLock(locked: Boolean): MemeLayer = copy(isLocked = locked)
     override fun withName(name: String): MemeLayer = copy(name = name)
+    override fun withGroup(groupId: String?): MemeLayer = copy(groupId = groupId)
     override fun duplicateWithNewId(): MemeLayer = copy(
         id = newId("drw"),
-        name = "$name Copy"
+        name = "$name Copy",
+        groupId = null
     )
 }
 

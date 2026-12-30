@@ -660,7 +660,13 @@ class ImageRenderEngine(private val context: Context) {
                         Bitmap.CompressFormat.WEBP
                     }
                 }
-                bitmap.compress(compressFormat, quality.coerceIn(10, 100), out)
+                val ok = bitmap.compress(compressFormat, quality.coerceIn(10, 100), out)
+                if (!ok) {
+                    throw java.io.IOException("Failed to encode ${format.label} image output.")
+                }
+            }
+            if (!outputFile.exists() || outputFile.length() == 0L) {
+                throw java.io.IOException("Exported ${format.label} file is empty.")
             }
             outputFile
         } finally {
@@ -750,9 +756,17 @@ class ImageRenderEngine(private val context: Context) {
             applyFastSharpen(blurredBmp, adj.sharpen)
         } else blurredBmp
 
-        val finalBmp = if (adj.duotoneEnabled || adj.colorPopEnabled) {
+        val creativeBmp = if (adj.duotoneEnabled || adj.colorPopEnabled) {
             applyCreativeColorEffects(sharpenedBmp, adj)
         } else sharpenedBmp
+
+        val finalBmp = RgbCurvesEngine.applyCurves(
+            src = creativeBmp,
+            masterEncoded = adj.curvesMaster,
+            redEncoded = adj.curvesRed,
+            greenEncoded = adj.curvesGreen,
+            blueEncoded = adj.curvesBlue
+        )
 
         // Optional free-angle straighten with automatic inner zoom to eliminate corner triangles
         val straightDeg = adj.straightenAngleDeg.coerceIn(-45f, 45f)
@@ -830,7 +844,8 @@ class ImageRenderEngine(private val context: Context) {
         }
         canvas.restore()
 
-        if (finalBmp !== sharpenedBmp && finalBmp !== src) finalBmp.recycle()
+        if (finalBmp !== creativeBmp && finalBmp !== src) finalBmp.recycle()
+        if (creativeBmp !== sharpenedBmp && creativeBmp !== src) creativeBmp.recycle()
         if (sharpenedBmp !== blurredBmp && sharpenedBmp !== src) sharpenedBmp.recycle()
         if (blurredBmp !== transformed && blurredBmp !== src) blurredBmp.recycle()
         if (transformed !== cropped && transformed !== src) transformed.recycle()
