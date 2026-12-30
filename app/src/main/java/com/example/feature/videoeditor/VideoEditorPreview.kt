@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,13 +31,20 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.MovieCreation
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
@@ -46,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -70,6 +80,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,7 +101,11 @@ import com.example.core.video.KeyframeEngine
 import com.example.core.video.ThumbnailGenerator
 import com.example.core.video.TimelineEngine
 import com.example.core.video.TransitionEngine
+import com.example.ui.components.horizontalScrollFade
 import com.example.domain.model.ImageFilterPreset
+import com.example.domain.model.SafeAreaPreset
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.StudioStatusPill
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElectricViolet
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +145,94 @@ internal fun VideoPreviewStage(
 
     val canvasAspect = (state.project.canvasWidthPx.toFloat() / state.project.canvasHeightPx.coerceAtLeast(1))
         .coerceIn(0.45f, 2.2f)
+
+    val cropTargetClip = state.selectedVideoClip
+    if (state.isCropModeActive && cropTargetClip != null && File(cropTargetClip.mediaPath).exists()) {
+        LaunchedEffect(cropTargetClip.id) {
+            exoPlayer.pause()
+        }
+        var cropFrameBmp by remember(cropTargetClip.id, cropTargetClip.mediaPath) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(cropTargetClip.id, cropTargetClip.mediaPath, cropTargetClip.trimStartMs, cropTargetClip.isImageClip) {
+            cropFrameBmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (cropTargetClip.isImageClip) {
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        BitmapFactory.decodeFile(cropTargetClip.mediaPath, opts)
+                    } else {
+                        val sampleMs = (cropTargetClip.trimStartMs + ((playheadMs - cropTargetClip.timelineStartMs).coerceAtLeast(0L) * cropTargetClip.speed).toLong())
+                            .coerceIn(cropTargetClip.trimStartMs, cropTargetClip.trimEndMs)
+                        val r = android.media.MediaMetadataRetriever()
+                        try {
+                            r.setDataSource(cropTargetClip.mediaPath)
+                            r.getFrameAtTime(sampleMs * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        } finally {
+                            runCatching { r.release() }
+                        }
+                    }
+                }.getOrNull()
+            }
+        }
+        var draftRect by remember(cropTargetClip.id) {
+            mutableStateOf(
+                com.example.core.rendering.NormalizedCropRect(
+                    cropTargetClip.cropLeft,
+                    cropTargetClip.cropTop,
+                    cropTargetClip.cropRight,
+                    cropTargetClip.cropBottom
+                )
+            )
+        }
+        val initialRect = remember(cropTargetClip.id) {
+            com.example.core.rendering.NormalizedCropRect(
+                cropTargetClip.cropLeft,
+                cropTargetClip.cropTop,
+                cropTargetClip.cropRight,
+                cropTargetClip.cropBottom
+            )
+        }
+        val frameAspect = cropFrameBmp?.let {
+            (it.width.toFloat() / it.height.coerceAtLeast(1)).coerceIn(0.25f, 4f)
+        } ?: canvasAspect
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .background(Color(0xFF05070C))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            com.example.feature.imageeditor.InteractiveCropStage(
+                bitmap = cropFrameBmp?.asImageBitmap(),
+                photoAspectRatio = frameAspect,
+                cropRect = draftRect,
+                cropMaskShape = com.example.domain.model.CropMaskShape.NONE,
+                hasBasePhoto = cropFrameBmp != null,
+                titleLabel = "Video Clip",
+                sourceWidthPx = cropFrameBmp?.width ?: state.project.canvasWidthPx,
+                sourceHeightPx = cropFrameBmp?.height ?: state.project.canvasHeightPx,
+                onDragStart = {},
+                onCropRectChange = { draftRect = it },
+                onDragEnd = { draftRect = it },
+                onApply = {
+                    viewModel.commitSelectedVideoCrop(
+                        draftRect.left,
+                        draftRect.top,
+                        draftRect.right,
+                        draftRect.bottom,
+                        exitCropMode = true
+                    )
+                },
+                onReset = {
+                    draftRect = com.example.core.rendering.NormalizedCropRect(0f, 0f, 1f, 1f)
+                },
+                onCancel = {
+                    draftRect = initialRect
+                    viewModel.setCropModeActive(false)
+                }
+            )
+        }
+        return
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -313,6 +416,16 @@ internal fun VideoPreviewStage(
                     val centerX = okf.x * viewportW
                     val centerY = okf.y * viewportH
                     val halfPx = with(density) { (pipSizeDp / 2).toPx() }
+                    val pipShape = RoundedCornerShape(oc.pipCornerRadiusDp.coerceIn(0f, 48f).dp)
+                    val pipBorderModifier = when {
+                        isSelected -> Modifier.border(2.dp, ElectricCyan, pipShape)
+                        oc.pipBorderWidthDp > 0.25f -> Modifier.border(
+                            oc.pipBorderWidthDp.coerceIn(0f, 10f).dp,
+                            Color(oc.pipBorderColorHex.toInt()),
+                            pipShape
+                        )
+                        else -> Modifier
+                    }
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -323,8 +436,12 @@ internal fun VideoPreviewStage(
                                 )
                             }
                             .size(pipSizeDp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .then(if (isSelected) Modifier.border(2.dp, ElectricCyan, RoundedCornerShape(10.dp)) else Modifier)
+                            .then(
+                                if (oc.pipShadowEnabled) Modifier.shadow(10.dp, pipShape, clip = false)
+                                else Modifier
+                            )
+                            .clip(pipShape)
+                            .then(pipBorderModifier)
                             .graphicsLayer {
                                 alpha = (oc.opacity * okf.opacity * otr.alpha).coerceIn(0f, 1f)
                                 scaleX = otr.scale * if (oc.flipHorizontal) -1f else 1f
@@ -575,47 +692,94 @@ internal fun VideoPreviewStage(
                 }
             }
 
-            // Platform-accurate Reels / Shorts Safe-Zone Overlay Guide
-            if (state.project.showSafeArea) {
+            // Platform-accurate Safe-Zone Overlay Guide
+            if (state.project.showSafeArea && state.project.safeAreaPreset != SafeAreaPreset.NONE) {
+                val preset = state.project.safeAreaPreset
                 Box(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .fillMaxHeight(0.18f)
-                            .background(Color(0x33FF5E7E))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .width(42.dp)
-                            .fillMaxHeight(0.56f)
-                            .background(Color(0x33FF5E7E))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 18.dp, top = 28.dp, end = 48.dp, bottom = 58.dp)
-                            .border(1.dp, ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                    )
+                    when (preset) {
+                        SafeAreaPreset.IG_REEL -> {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.18f)
+                                    .background(Color(0x33FF5E7E))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(42.dp)
+                                    .fillMaxHeight(0.56f)
+                                    .background(Color(0x33FF5E7E))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 18.dp, top = 28.dp, end = 48.dp, bottom = 58.dp)
+                                    .border(1.dp, ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            )
+                        }
+                        SafeAreaPreset.YOUTUBE -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 24.dp, vertical = 18.dp)
+                                    .border(1.dp, ElectricCyan.copy(alpha = 0.75f), RoundedCornerShape(8.dp))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 10.dp, bottom = 10.dp)
+                                    .size(width = 62.dp, height = 22.dp)
+                                    .background(Color(0x55FF5E7E), RoundedCornerShape(4.dp))
+                            )
+                        }
+                        SafeAreaPreset.WHATSAPP -> {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.10f)
+                                    .background(Color(0x33FF5E7E))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(0.14f)
+                                    .background(Color(0x33FF5E7E))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 16.dp, vertical = 34.dp)
+                                    .border(1.dp, ElectricCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            )
+                        }
+                        SafeAreaPreset.NONE -> Unit
+                    }
+                    Surface(
+                        color = Color(0xCC0A0D16),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.65f)),
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                    ) {
+                        Text(
+                            text = preset.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ElectricCyan,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
 
-            if (state.statusMessage != null) {
-                Surface(
-                    color = Color(0xDD121726),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f)),
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp).clickable { viewModel.clearStatus() }
-                ) {
-                    Text(
-                        state.statusMessage,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ElectricCyan,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
-            }
+            StudioStatusPill(
+                message = state.statusMessage,
+                onDismiss = { viewModel.clearStatus() },
+                compact = true,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
     }
 }
@@ -628,32 +792,127 @@ internal fun VideoTransportBar(
     viewModel: VideoEditorViewModel,
     totalDurationMs: Long,
     isPlaying: Boolean,
+    isLoopPlayback: Boolean = false,
     zoomDpPerSecond: Float,
+    canDuplicate: Boolean = false,
+    canMute: Boolean = false,
+    isMuted: Boolean = false,
+    onDuplicate: () -> Unit = {},
+    onToggleMute: () -> Unit = {},
     onAddVideo: () -> Unit
 ) {
+    val hapticView = LocalView.current
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             PlayheadTimeReadout(viewModel, totalDurationMs)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { viewModel.splitSelectedClipAtPlayhead() }, modifier = Modifier.testTag("vid_quick_split_btn")) {
-                    Icon(Icons.Rounded.ContentCut, contentDescription = "Split at playhead", modifier = Modifier.size(18.dp), tint = ElectricCyan)
-                }
-                IconButton(onClick = { viewModel.setZoom(zoomDpPerSecond - 14f) }) {
-                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out timeline", modifier = Modifier.size(18.dp))
+            val actionsScroll = rememberScrollState()
+            val barFade = MaterialTheme.colorScheme.surface
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScrollFade(actionsScroll, barFade)
+                    .horizontalScroll(actionsScroll),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                IconButton(
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        viewModel.splitSelectedClipAtPlayhead()
+                    },
+                    modifier = Modifier.testTag("vid_quick_split_btn")
+                ) {
+                    Icon(Icons.Rounded.ContentCut, contentDescription = "Split at playhead", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.secondary)
                 }
                 IconButton(
-                    onClick = { if (totalDurationMs > 0L) viewModel.playhead.setPlaying(!isPlaying) },
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        onDuplicate()
+                    },
+                    enabled = canDuplicate,
+                    modifier = Modifier.testTag("vid_quick_dup_btn")
+                ) {
+                    Icon(
+                        Icons.Rounded.ContentCopy,
+                        contentDescription = "Duplicate selected clip",
+                        modifier = Modifier.size(17.dp),
+                        tint = if (canDuplicate) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        onToggleMute()
+                    },
+                    enabled = canMute,
+                    modifier = Modifier.testTag("vid_quick_mute_btn")
+                ) {
+                    Icon(
+                        if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                        contentDescription = if (isMuted) "Unmute selected clip" else "Mute selected clip",
+                        modifier = Modifier.size(18.dp),
+                        tint = when {
+                            !canMute -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            isMuted -> Color(0xFFFF6B6B)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        viewModel.stepFrame(-1)
+                    },
+                    modifier = Modifier.testTag("vid_step_back_btn")
+                ) {
+                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Step back 1 frame", modifier = Modifier.size(19.dp))
+                }
+                IconButton(
+                    onClick = {
+                        if (totalDurationMs > 0L) {
+                            StudioHaptics.tick(hapticView)
+                            viewModel.playhead.setPlaying(!isPlaying)
+                        }
+                    },
                     modifier = Modifier.testTag("vid_play_pause_btn")
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = "Play/Pause",
-                        tint = ElectricCyan
+                        tint = MaterialTheme.colorScheme.secondary
                     )
+                }
+                IconButton(
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        viewModel.stepFrame(+1)
+                    },
+                    modifier = Modifier.testTag("vid_step_forward_btn")
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Step forward 1 frame", modifier = Modifier.size(19.dp))
+                }
+                IconButton(
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        viewModel.toggleLoopPlayback()
+                    },
+                    modifier = Modifier.testTag("vid_loop_playback_btn")
+                ) {
+                    Icon(
+                        Icons.Rounded.Repeat,
+                        contentDescription = if (isLoopPlayback) "Loop playback ON" else "Loop playback OFF",
+                        modifier = Modifier.size(17.dp),
+                        tint = if (isLoopPlayback) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { viewModel.setZoom(zoomDpPerSecond - 14f) }) {
+                    Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out timeline", modifier = Modifier.size(18.dp))
                 }
                 IconButton(onClick = { viewModel.setZoom(zoomDpPerSecond + 14f) }) {
                     Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in timeline", modifier = Modifier.size(18.dp))
@@ -669,11 +928,30 @@ internal fun VideoTransportBar(
 @Composable
 private fun PlayheadTimeReadout(viewModel: VideoEditorViewModel, totalDurationMs: Long) {
     val playheadMs by viewModel.playhead.positionMs.collectAsStateWithLifecycle()
-    Text(
-        "${formatTimeMs(playheadMs)} / ${formatTimeMs(totalDurationMs)}",
-        style = MaterialTheme.typography.labelMedium,
-        color = ElectricCyan
-    )
+    val hapticView = LocalView.current
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable {
+                if (totalDurationMs > 0L) {
+                    StudioHaptics.tick(hapticView)
+                    val jumpTarget = if (playheadMs < totalDurationMs / 2L) totalDurationMs else 0L
+                    viewModel.playhead.seekTo(jumpTarget, totalDurationMs)
+                }
+            }
+            .padding(horizontal = 4.dp)
+            .testTag("vid_playhead_jump_btn"),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            "${formatTimeMs(playheadMs)} / ${formatTimeMs(totalDurationMs)}",
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.secondary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 internal fun buildPreviewColorFilter(
@@ -723,6 +1001,47 @@ internal fun buildPreviewColorFilter(
         )
         ImageFilterPreset.DRAMATIC -> cm.setToSaturation(0.75f)
         ImageFilterPreset.VIVID -> cm.setToSaturation(1.38f)
+        ImageFilterPreset.DEEP_FRIED -> cm.setToSaturation(2.0f)
+        ImageFilterPreset.RED_RAGE -> cm.set(
+            ColorMatrix(
+                floatArrayOf(
+                    1.65f, 0f, 0f, 0f, 18f,
+                    0f, 0.55f, 0f, 0f, -12f,
+                    0f, 0f, 0.50f, 0f, -18f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        ImageFilterPreset.TEAL_ORANGE -> cm.set(
+            ColorMatrix(
+                floatArrayOf(
+                    1.20f, 0f, 0f, 0f, 8f,
+                    0f, 1.02f, 0f, 0f, 0f,
+                    0f, 0f, 1.22f, 0f, 10f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        ImageFilterPreset.SEPIA_GOLD -> cm.set(
+            ColorMatrix(
+                floatArrayOf(
+                    0.42f, 0.78f, 0.22f, 0f, 6f,
+                    0.35f, 0.68f, 0.18f, 0f, 2f,
+                    0.22f, 0.48f, 0.14f, 0f, -6f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
+        ImageFilterPreset.INVERT -> cm.set(
+            ColorMatrix(
+                floatArrayOf(
+                    -1f, 0f, 0f, 0f, 255f,
+                    0f, -1f, 0f, 0f, 255f,
+                    0f, 0f, -1f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+        )
         else -> {}
     }
 
@@ -787,6 +1106,39 @@ internal fun buildAndroidColorMatrix(
         )
         ImageFilterPreset.DRAMATIC -> cm.setSaturation(0.75f)
         ImageFilterPreset.VIVID -> cm.setSaturation(1.38f)
+        ImageFilterPreset.DEEP_FRIED -> cm.setSaturation(2.0f)
+        ImageFilterPreset.RED_RAGE -> cm.set(
+            floatArrayOf(
+                1.65f, 0f, 0f, 0f, 18f,
+                0f, 0.55f, 0f, 0f, -12f,
+                0f, 0f, 0.50f, 0f, -18f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        ImageFilterPreset.TEAL_ORANGE -> cm.set(
+            floatArrayOf(
+                1.20f, 0f, 0f, 0f, 8f,
+                0f, 1.02f, 0f, 0f, 0f,
+                0f, 0f, 1.22f, 0f, 10f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        ImageFilterPreset.SEPIA_GOLD -> cm.set(
+            floatArrayOf(
+                0.42f, 0.78f, 0.22f, 0f, 6f,
+                0.35f, 0.68f, 0.18f, 0f, 2f,
+                0.22f, 0.48f, 0.14f, 0f, -6f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        ImageFilterPreset.INVERT -> cm.set(
+            floatArrayOf(
+                -1f, 0f, 0f, 0f, 255f,
+                0f, -1f, 0f, 0f, 255f,
+                0f, 0f, -1f, 0f, 255f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
         else -> {}
     }
     if (abs(saturation - 1f) > 0.02f) {
@@ -831,6 +1183,11 @@ internal fun buildPreviewTintOverlay(preset: ImageFilterPreset, brightness: Floa
         ImageFilterPreset.COOL -> Color(0x2E3DA4FF)
         ImageFilterPreset.DRAMATIC -> Color(0x38151522)
         ImageFilterPreset.VIVID -> Color(0x18FFFFFF)
+        ImageFilterPreset.DEEP_FRIED -> Color(0x44FF5A00)
+        ImageFilterPreset.RED_RAGE -> Color(0x55DC2626)
+        ImageFilterPreset.TEAL_ORANGE -> Color(0x2E0891B2)
+        ImageFilterPreset.SEPIA_GOLD -> Color(0x40A16207)
+        ImageFilterPreset.INVERT -> Color(0x386366F1)
         ImageFilterPreset.NONE -> Color.Transparent
     }
     return when {

@@ -52,12 +52,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.common.formatTimeMs
 import com.example.core.video.ThumbnailGenerator
 import com.example.domain.model.TrackType
 import com.example.domain.model.VideoProjectDocument
+import com.example.ui.components.StudioHaptics
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.TrackAudioColor
 import com.example.ui.theme.TrackOverlayColor
@@ -269,24 +271,31 @@ fun VideoTimelineView(
                                 .padding(vertical = 3.dp)
                                 .background(Color(0xFF0D111D))
                         ) {
-                            // Video / Image Overlay Clips with real cached thumbnails
+                            // Video / Image Overlay Clips with tiled LRU-cached filmstrip thumbnails
+                            val timelineHapticView = LocalView.current
                             track.videoClips.forEach { clip ->
                                 val startDp = ((clip.timelineStartMs / 1000f) * zoomDpPerSecond).dp
-                                val widthDp = (((clip.effectiveDurationMs / 1000f) * zoomDpPerSecond).coerceAtLeast(28f)).dp
+                                val widthVal = ((clip.effectiveDurationMs / 1000f) * zoomDpPerSecond).coerceAtLeast(28f)
+                                val widthDp = widthVal.dp
                                 val selected = clip.id == selectedClipId
-                                var thumbBitmap by remember(clip.mediaPath, clip.trimStartMs, clip.isImageClip) {
-                                    mutableStateOf<Bitmap?>(null)
+                                val thumbCount = if (clip.isImageClip) 1 else (widthVal / 52f).toInt().coerceIn(1, 4)
+                                var thumbBitmaps by remember(clip.mediaPath, clip.trimStartMs, clip.trimEndMs, clip.isImageClip, thumbCount) {
+                                    mutableStateOf<List<Bitmap>>(emptyList())
                                 }
-                                LaunchedEffect(clip.mediaPath, clip.trimStartMs, clip.isImageClip) {
-                                    thumbBitmap = if (clip.isImageClip && File(clip.mediaPath).exists()) {
+                                LaunchedEffect(clip.mediaPath, clip.trimStartMs, clip.trimEndMs, clip.isImageClip, thumbCount) {
+                                    thumbBitmaps = if (clip.isImageClip && File(clip.mediaPath).exists()) {
                                         withContext(Dispatchers.IO) {
                                             runCatching {
                                                 val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                                                BitmapFactory.decodeFile(clip.mediaPath, opts)
-                                            }.getOrNull()
+                                                listOfNotNull(BitmapFactory.decodeFile(clip.mediaPath, opts))
+                                            }.getOrDefault(emptyList())
                                         }
                                     } else {
-                                        thumbnailGenerator?.getFrame(clip.mediaPath, clip.trimStartMs, 128, 72)
+                                        val span = (clip.trimEndMs - clip.trimStartMs).coerceAtLeast(200L)
+                                        (0 until thumbCount).mapNotNull { idx ->
+                                            val sampleMs = clip.trimStartMs + (span * idx) / thumbCount.coerceAtLeast(1)
+                                            thumbnailGenerator?.getFrame(clip.mediaPath, sampleMs, 112, 64)
+                                        }
                                     }
                                 }
                                 var reorderAccumPx by remember(clip.id) { mutableStateOf(0f) }
@@ -321,22 +330,29 @@ fun VideoTimelineView(
                                         )
                                 ) {
                                     Surface(
-                                        onClick = { onSelectVideoClip(clip.id) },
+                                        onClick = {
+                                            StudioHaptics.tick(timelineHapticView)
+                                            onSelectVideoClip(clip.id)
+                                        },
                                         color = accent.copy(alpha = if (selected) 0.85f else 0.45f),
                                         shape = RoundedCornerShape(6.dp),
                                         border = if (selected) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, accent),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         Box(modifier = Modifier.fillMaxSize()) {
-                                            val bmp = thumbBitmap
-                                            if (bmp != null && !bmp.isRecycled) {
-                                                Image(
-                                                    bitmap = bmp.asImageBitmap(),
-                                                    contentDescription = null,
-                                                    contentScale = ContentScale.Crop,
-                                                    alpha = 0.48f,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
+                                            val bmps = thumbBitmaps.filter { !it.isRecycled }
+                                            if (bmps.isNotEmpty()) {
+                                                Row(modifier = Modifier.fillMaxSize()) {
+                                                    bmps.forEach { bmp ->
+                                                        Image(
+                                                            bitmap = bmp.asImageBitmap(),
+                                                            contentDescription = null,
+                                                            contentScale = ContentScale.Crop,
+                                                            alpha = 0.56f,
+                                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                                        )
+                                                    }
+                                                }
                                             }
                                             Row(
                                                 modifier = Modifier
@@ -422,34 +438,71 @@ fun VideoTimelineView(
                                 val selected = ac.id == selectedAudioClipId
                                 Box(modifier = Modifier.offset(x = startDp).width(widthDp).fillMaxHeight()) {
                                     Surface(
-                                        onClick = { onSelectAudioClip(ac.id) },
-                                        color = accent.copy(alpha = if (selected) 0.65f else 0.34f),
+                                        onClick = {
+                                            StudioHaptics.tick(timelineHapticView)
+                                            onSelectAudioClip(ac.id)
+                                        },
+                                        color = accent.copy(alpha = when {
+                                            ac.isMuted -> 0.16f
+                                            selected -> 0.65f
+                                            else -> 0.34f
+                                        }),
                                         shape = RoundedCornerShape(6.dp),
                                         border = if (selected) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, accent),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         Box(modifier = Modifier.fillMaxSize()) {
-                                            if (ac.waveformPeaks.isNotEmpty()) {
-                                                Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = if (selected) 12.dp else 2.dp, vertical = 4.dp)) {
-                                                    val count = ac.waveformPeaks.size
-                                                    val stepX = size.width / count.coerceAtLeast(1)
-                                                    val midY = size.height / 2f
-                                                    ac.waveformPeaks.forEachIndexed { i, peak ->
-                                                        val h = (peak * size.height * 0.85f).coerceAtLeast(3f)
-                                                        val x = i * stepX + stepX / 2f
-                                                        drawLine(
-                                                            color = Color.White.copy(alpha = 0.72f),
-                                                            start = Offset(x, midY - h / 2f),
-                                                            end = Offset(x, midY + h / 2f),
-                                                            strokeWidth = (stepX * 0.55f).coerceIn(1.5f, 4f)
-                                                        )
+                                            Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = if (selected) 12.dp else 2.dp, vertical = 4.dp)) {
+                                                val peaks = ac.waveformPeaks.ifEmpty {
+                                                    val bars = (size.width / 6f).toInt().coerceIn(6, 28)
+                                                    List(bars) { idx -> 0.22f + ((idx * 17) % 5) * 0.12f }
+                                                }
+                                                val count = peaks.size
+                                                val stepX = size.width / count.coerceAtLeast(1)
+                                                val midY = size.height / 2f
+                                                val durMs = ac.effectiveDurationMs.coerceAtLeast(1L).toFloat()
+                                                val fadeInFrac = (ac.fadeInMs / durMs).coerceIn(0f, 0.48f)
+                                                val fadeOutFrac = (ac.fadeOutMs / durMs).coerceIn(0f, 0.48f)
+                                                val barAlpha = if (ac.isMuted) 0.24f else if (ac.waveformPeaks.isEmpty()) 0.36f else 0.78f
+                                                peaks.forEachIndexed { i, peak ->
+                                                    val posFrac = (i + 0.5f) / count.coerceAtLeast(1)
+                                                    val env = when {
+                                                        fadeInFrac > 0.01f && posFrac < fadeInFrac -> (posFrac / fadeInFrac).coerceIn(0.1f, 1f)
+                                                        fadeOutFrac > 0.01f && posFrac > 1f - fadeOutFrac -> ((1f - posFrac) / fadeOutFrac).coerceIn(0.1f, 1f)
+                                                        else -> 1f
                                                     }
+                                                    val h = (peak * env * size.height * 0.85f).coerceAtLeast(2.5f)
+                                                    val x = i * stepX + stepX / 2f
+                                                    drawLine(
+                                                        color = Color.White.copy(alpha = barAlpha),
+                                                        start = Offset(x, midY - h / 2f),
+                                                        end = Offset(x, midY + h / 2f),
+                                                        strokeWidth = (stepX * 0.55f).coerceIn(1.5f, 4f)
+                                                    )
+                                                }
+                                                if (fadeInFrac > 0.01f) {
+                                                    val fx = size.width * fadeInFrac
+                                                    drawLine(
+                                                        color = ElectricCyan.copy(alpha = 0.85f),
+                                                        start = Offset(0f, size.height),
+                                                        end = Offset(fx, 0f),
+                                                        strokeWidth = 1.5.dp.toPx()
+                                                    )
+                                                }
+                                                if (fadeOutFrac > 0.01f) {
+                                                    val fx = size.width * (1f - fadeOutFrac)
+                                                    drawLine(
+                                                        color = ElectricCyan.copy(alpha = 0.85f),
+                                                        start = Offset(fx, 0f),
+                                                        end = Offset(size.width, size.height),
+                                                        strokeWidth = 1.5.dp.toPx()
+                                                    )
                                                 }
                                             }
                                             Text(
-                                                text = if (ac.isLooping) "↻ ${ac.displayName}" else ac.displayName,
+                                                text = "${if (ac.isMuted) "🔇 " else ""}${if (ac.isLooping) "↻ " else ""}${ac.displayName}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
+                                                color = if (ac.isMuted) Color.White.copy(alpha = 0.6f) else Color.White,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.align(Alignment.TopStart).padding(horizontal = if (selected) 14.dp else 4.dp, vertical = 1.dp)

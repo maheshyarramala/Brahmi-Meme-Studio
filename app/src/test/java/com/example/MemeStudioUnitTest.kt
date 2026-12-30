@@ -233,8 +233,9 @@ class MemeStudioUnitTest {
     @Test
     fun batchH_all64TemplatesHaveTeluguHindiAndEnglish() {
         val all = TemplateCatalogData.builtInTemplates
-        assertEquals("Expected exact 64 built-in templates", 64, all.size)
-        assertEquals(12, all.map { it.category }.toSet().size)
+        assertEquals("Expected exact 71 built-in templates (64 + 7 creator styles)", 71, all.size)
+        assertEquals(TemplateCategory.entries.size, all.map { it.category }.toSet().size)
+        assertEquals(7, all.count { it.category == TemplateCategory.CREATOR_STYLES })
         assertTrue(all.any { it.languageHint == "TE" })
         assertTrue(all.any { it.languageHint == "HI" })
         assertTrue(all.any { it.languageHint == "EN" })
@@ -320,5 +321,311 @@ class MemeStudioUnitTest {
         assertFalse(ProjectBackupManager.isSafeEntryName("media/../../secret"))
         assertFalse(ProjectBackupManager.isSafeEntryName("/abs/path.png"))
         assertFalse(ProjectBackupManager.isSafeEntryName("\\windows\\path"))
+    }
+
+    @Test
+    fun inlineHighlightParser_handlesPairedSpansLiteralTagsAndTokenToggle() {
+        val literal = com.example.core.typography.InlineHighlightParser.parse("*Character")
+        assertEquals("*Character", literal.plainText)
+        assertTrue(literal.spans.isEmpty())
+
+        val mixed = com.example.core.typography.InlineHighlightParser.parse("Come on *snacks are ready* bro")
+        assertEquals("Come on snacks are ready bro", mixed.plainText)
+        assertEquals(1, mixed.spans.size)
+        assertEquals("snacks are ready", mixed.plainText.substring(mixed.spans[0].start, mixed.spans[0].end))
+
+        val telugu = com.example.core.typography.InlineHighlightParser.parse("మన గ్యాంగ్ కి ఆ *విషయం*, ఇప్పుడే *అర్థమైంది..*")
+        assertEquals(2, telugu.spans.size)
+        assertEquals("విషయం", telugu.plainText.substring(telugu.spans[0].start, telugu.spans[0].end))
+        assertEquals("అర్థమైంది..", telugu.plainText.substring(telugu.spans[1].start, telugu.spans[1].end))
+
+        val wrapped = com.example.core.typography.InlineHighlightParser.toggleToken("Easy scene bro", 1)
+        assertEquals("Easy *scene* bro", wrapped)
+        val unwrapped = com.example.core.typography.InlineHighlightParser.toggleToken(wrapped, 1)
+        assertEquals("Easy scene bro", unwrapped)
+        val cleared = com.example.core.typography.InlineHighlightParser.clearHighlights("A *B C* D")
+        assertEquals("A B C D", cleared)
+    }
+
+    @Test
+    fun snapGuideEngine_snapsToCenterOtherLayersThirdsAndGridModes() {
+        // 1. Snaps to canvas center within threshold
+        val center = com.example.core.rendering.SnapGuideEngine.computeSnap(
+            candidateX = 0.515f,
+            candidateY = 0.488f,
+            otherLayerCentersX = emptyList(),
+            otherLayerCentersY = emptyList()
+        )
+        assertEquals(0.5f, center.snappedX, 0.0001f)
+        assertEquals(0.5f, center.snappedY, 0.0001f)
+        assertEquals(com.example.core.rendering.SnapTargetKind.CANVAS_CENTER, center.verticalGuides.single().kind)
+        assertEquals(com.example.core.rendering.SnapTargetKind.CANVAS_CENTER, center.horizontalGuides.single().kind)
+
+        // 2. Snaps to another layer's center when nearby
+        val peer = com.example.core.rendering.SnapGuideEngine.computeSnap(
+            candidateX = 0.21f,
+            candidateY = 0.78f,
+            otherLayerCentersX = listOf(0.20f),
+            otherLayerCentersY = listOf(0.79f)
+        )
+        assertEquals(0.20f, peer.snappedX, 0.0001f)
+        assertEquals(0.79f, peer.snappedY, 0.0001f)
+        assertEquals(com.example.core.rendering.SnapTargetKind.OTHER_LAYER, peer.verticalGuides.single().kind)
+        assertEquals(com.example.core.rendering.SnapTargetKind.OTHER_LAYER, peer.horizontalGuides.single().kind)
+
+        // 3. Respects 4x4 grid quarters
+        val grid4 = com.example.core.rendering.SnapGuideEngine.computeSnap(
+            candidateX = 0.24f,
+            candidateY = 0.76f,
+            otherLayerCentersX = emptyList(),
+            otherLayerCentersY = emptyList(),
+            gridMode = com.example.core.rendering.CompositionGridMode.GRID_4X4
+        )
+        assertEquals(0.25f, grid4.snappedX, 0.0001f)
+        assertEquals(0.75f, grid4.snappedY, 0.0001f)
+
+        // 4. Outside threshold leaves coordinates unchanged with no guide lines
+        val free = com.example.core.rendering.SnapGuideEngine.computeSnap(
+            candidateX = 0.42f,
+            candidateY = 0.58f,
+            otherLayerCentersX = emptyList(),
+            otherLayerCentersY = emptyList()
+        )
+        assertEquals(0.42f, free.snappedX, 0.0001f)
+        assertEquals(0.58f, free.snappedY, 0.0001f)
+        assertTrue(free.verticalGuides.isEmpty())
+        assertTrue(free.horizontalGuides.isEmpty())
+
+        // 5. Tie prefers CANVAS_CENTER over OTHER_LAYER
+        val tie = com.example.core.rendering.SnapGuideEngine.computeSnap(
+            candidateX = 0.5f,
+            candidateY = 0.14f,
+            otherLayerCentersX = listOf(0.5f),
+            otherLayerCentersY = emptyList()
+        )
+        assertEquals(com.example.core.rendering.SnapTargetKind.CANVAS_CENTER, tie.verticalGuides.single().kind)
+    }
+
+    @Test
+    fun textStylePreset_copyPastePreservesCaptionTextAndPosition() {
+        val source = com.example.domain.model.TextLayer(
+            name = "Top Glow",
+            text = "Source *caption*",
+            x = 0.5f,
+            y = 0.12f,
+            fontId = "noto_sans_telugu",
+            fontSizePx = 58f,
+            textColorHex = 0xFFFFFFFFL,
+            highlightColorHex = 0xFFFFE02AL,
+            strokeWidthPx = 4f,
+            shadowEnabled = true,
+            shadowRadiusPx = 22f,
+            depth3dPx = 6f
+        )
+        val target = com.example.domain.model.TextLayer(
+            name = "Bottom Line",
+            text = "Keep my *own* words",
+            x = 0.42f,
+            y = 0.88f,
+            fontId = "anton",
+            fontSizePx = 40f,
+            textColorHex = 0xFF00D2FFL,
+            highlightColorHex = 0xFFFF5E7EL,
+            strokeWidthPx = 12f
+        )
+        val copied = com.example.core.typography.TextStylePreset.fromLayer("Copied", source)
+        val pasted = copied.applyTo(target)
+
+        // Visual styling cloned
+        assertEquals("noto_sans_telugu", pasted.fontId)
+        assertEquals(58f, pasted.fontSizePx, 0.01f)
+        assertEquals(0xFFFFFFFFL, pasted.textColorHex)
+        assertEquals(0xFFFFE02AL, pasted.highlightColorHex)
+        assertEquals(4f, pasted.strokeWidthPx, 0.01f)
+        assertEquals(22f, pasted.shadowRadiusPx, 0.01f)
+        assertEquals(6f, pasted.depth3dPx, 0.01f)
+
+        // Identity, caption text, and canvas position preserved
+        assertEquals(target.id, pasted.id)
+        assertEquals("Keep my *own* words", pasted.text)
+        assertEquals(0.42f, pasted.x, 0.001f)
+        assertEquals(0.88f, pasted.y, 0.001f)
+    }
+
+    @Test
+    fun cropGeometry_hitTestPrioritizesCornersThenEdgesThenMove() {
+        val rect = com.example.core.rendering.NormalizedCropRect(0.2f, 0.2f, 0.8f, 0.8f)
+        val w = 400f
+        val h = 400f
+        val cornerR = 36f
+        val edgeT = 28f
+
+        // Corners
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.TOP_LEFT,
+            com.example.core.rendering.CropGeometry.hitTestHandle(80f, 80f, rect, w, h, cornerR, edgeT)
+        )
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.BOTTOM_RIGHT,
+            com.example.core.rendering.CropGeometry.hitTestHandle(320f, 320f, rect, w, h, cornerR, edgeT)
+        )
+        // Edge midpoints (must resolve strictly to the edge, NOT a corner!)
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.LEFT,
+            com.example.core.rendering.CropGeometry.hitTestHandle(82f, 200f, rect, w, h, cornerR, edgeT)
+        )
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.RIGHT,
+            com.example.core.rendering.CropGeometry.hitTestHandle(322f, 200f, rect, w, h, cornerR, edgeT)
+        )
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.TOP,
+            com.example.core.rendering.CropGeometry.hitTestHandle(200f, 78f, rect, w, h, cornerR, edgeT)
+        )
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.BOTTOM,
+            com.example.core.rendering.CropGeometry.hitTestHandle(200f, 322f, rect, w, h, cornerR, edgeT)
+        )
+        // Outer edge at 0f with touch slightly outside photo (-10px) must still grab LEFT edge!
+        val full = com.example.core.rendering.NormalizedCropRect(0f, 0f, 1f, 1f)
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.LEFT,
+            com.example.core.rendering.CropGeometry.hitTestHandle(-10f, 200f, full, w, h, cornerR, edgeT)
+        )
+        // Inside box -> MOVE
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.MOVE,
+            com.example.core.rendering.CropGeometry.hitTestHandle(200f, 200f, rect, w, h, cornerR, edgeT)
+        )
+        // Outside box -> NONE
+        assertEquals(
+            com.example.core.rendering.CropDragHandle.NONE,
+            com.example.core.rendering.CropGeometry.hitTestHandle(10f, 200f, rect, w, h, cornerR, edgeT)
+        )
+    }
+
+    @Test
+    fun cropGeometry_edgeDraggingMovesOnlySelectedEdgeWithoutPushingOpposite() {
+        val start = com.example.core.rendering.NormalizedCropRect(0.2f, 0.25f, 0.75f, 0.8f)
+
+        // Dragging LEFT past RIGHT - MIN_SPAN must clamp LEFT and keep RIGHT fixed at 0.75f
+        val leftHard = com.example.core.rendering.CropGeometry.applyDrag(
+            start, com.example.core.rendering.CropDragHandle.LEFT, dxNorm = 0.9f, dyNorm = 0.4f
+        )
+        assertEquals(0.75f - com.example.core.rendering.CropGeometry.MIN_SPAN, leftHard.left, 0.001f)
+        assertEquals(0.75f, leftHard.right, 0.001f)
+        assertEquals(start.top, leftHard.top, 0.001f)
+        assertEquals(start.bottom, leftHard.bottom, 0.001f)
+
+        // Dragging TOP only affects TOP
+        val topMove = com.example.core.rendering.CropGeometry.applyDrag(
+            start, com.example.core.rendering.CropDragHandle.TOP, dxNorm = 0.3f, dyNorm = -0.1f
+        )
+        assertEquals(0.15f, topMove.top, 0.001f)
+        assertEquals(start.bottom, topMove.bottom, 0.001f)
+        assertEquals(start.left, topMove.left, 0.001f)
+        assertEquals(start.right, topMove.right, 0.001f)
+
+        // MOVE preserves width & height and clamps cleanly inside [0, 1]
+        val moved = com.example.core.rendering.CropGeometry.applyDrag(
+            start, com.example.core.rendering.CropDragHandle.MOVE, dxNorm = 0.5f, dyNorm = -0.5f
+        )
+        assertEquals(start.width, moved.width, 0.001f)
+        assertEquals(start.height, moved.height, 0.001f)
+        assertEquals(1f, moved.right, 0.001f)
+        assertEquals(0f, moved.top, 0.001f)
+    }
+
+    @Test
+    fun cropGeometry_rotationAndFlipRoundTripAllCombinations() {
+        val sample = com.example.core.rendering.NormalizedCropRect(0.12f, 0.2f, 0.78f, 0.9f)
+        for (turns in 0..3) {
+            for (flipH in listOf(false, true)) {
+                for (flipV in listOf(false, true)) {
+                    val screen = com.example.core.rendering.CropGeometry.sourceCropToScreenRect(
+                        sample, turns, flipH, flipV
+                    )
+                    val roundTrip = com.example.core.rendering.CropGeometry.screenRectToSourceCrop(
+                        screen, turns, flipH, flipV
+                    )
+                    assertEquals("turns=$turns flipH=$flipH flipV=$flipV L", sample.left, roundTrip.left, 0.001f)
+                    assertEquals("turns=$turns flipH=$flipH flipV=$flipV T", sample.top, roundTrip.top, 0.001f)
+                    assertEquals("turns=$turns flipH=$flipH flipV=$flipV R", sample.right, roundTrip.right, 0.001f)
+                    assertEquals("turns=$turns flipH=$flipH flipV=$flipV B", sample.bottom, roundTrip.bottom, 0.001f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun cropGeometry_aspectLockPreservesRatioOnCornerAndEdgeDrag() {
+        val photoAspect = 2.0f // landscape 2:1 image
+        val startSquare = com.example.core.rendering.NormalizedCropRect(0.25f, 0.0f, 0.75f, 1.0f)
+        // Verify initial square check: width in pixels / height in pixels == 1.0
+        val draggedCorner = com.example.core.rendering.CropGeometry.applyDrag(
+            startRect = startSquare,
+            handle = com.example.core.rendering.CropDragHandle.BOTTOM_RIGHT,
+            dxNorm = -0.10f,
+            dyNorm = -0.10f,
+            lockedRatio = com.example.core.rendering.CropAspectLock.SQUARE.ratio,
+            photoAspect = photoAspect
+        )
+        val sqRatio = (draggedCorner.width * photoAspect) / draggedCorner.height
+        assertEquals(1.0f, sqRatio, 0.02f)
+        assertTrue(draggedCorner.left >= 0f && draggedCorner.right <= 1f)
+        assertTrue(draggedCorner.top >= 0f && draggedCorner.bottom <= 1f)
+
+        val draggedEdge = com.example.core.rendering.CropGeometry.applyDrag(
+            startRect = startSquare,
+            handle = com.example.core.rendering.CropDragHandle.RIGHT,
+            dxNorm = -0.12f,
+            dyNorm = 0f,
+            lockedRatio = com.example.core.rendering.CropAspectLock.SQUARE.ratio,
+            photoAspect = photoAspect
+        )
+        val edgeRatio = (draggedEdge.width * photoAspect) / draggedEdge.height
+        assertEquals(1.0f, edgeRatio, 0.02f)
+
+        val wideStart = com.example.core.rendering.NormalizedCropRect(0.1f, 0.2f, 0.9f, 0.8f)
+        val draggedWide = com.example.core.rendering.CropGeometry.applyDrag(
+            startRect = wideStart,
+            handle = com.example.core.rendering.CropDragHandle.TOP_LEFT,
+            dxNorm = 0.08f,
+            dyNorm = 0.05f,
+            lockedRatio = com.example.core.rendering.CropAspectLock.LANDSCAPE_16_9.ratio,
+            photoAspect = photoAspect
+        )
+        val wideRatio = (draggedWide.width * photoAspect) / draggedWide.height
+        assertEquals(16f / 9f, wideRatio, 0.05f)
+    }
+
+    @Test
+    fun cropGeometry_borderSnapAndOrientationFlipHelpers() {
+        val base = com.example.core.rendering.NormalizedCropRect(0.05f, 0.05f, 0.95f, 0.95f)
+        val snappedLeft = com.example.core.rendering.CropGeometry.applyDrag(
+            startRect = base,
+            handle = com.example.core.rendering.CropDragHandle.LEFT,
+            dxNorm = -0.038f, // lands at 0.012 <= 0.02 threshold -> snaps flush to 0f
+            dyNorm = 0f
+        )
+        assertEquals(0f, snappedLeft.left, 0.0001f)
+
+        val snappedRight = com.example.core.rendering.CropGeometry.applyDrag(
+            startRect = base,
+            handle = com.example.core.rendering.CropDragHandle.RIGHT,
+            dxNorm = 0.038f, // lands at 0.988 >= 0.98 threshold -> snaps flush to 1f
+            dyNorm = 0f
+        )
+        assertEquals(1f, snappedRight.right, 0.0001f)
+
+        assertEquals("1:1", com.example.core.rendering.CropGeometry.formatAspectLabel(1.0f))
+        assertEquals("4:5", com.example.core.rendering.CropGeometry.formatAspectLabel(0.8f))
+        assertEquals("5:4", com.example.core.rendering.CropGeometry.formatAspectLabel(1.25f))
+        assertEquals("9:16", com.example.core.rendering.CropGeometry.formatAspectLabel(9f / 16f))
+        assertEquals("16:9", com.example.core.rendering.CropGeometry.formatAspectLabel(16f / 9f))
+
+        assertEquals("5:4", com.example.core.rendering.CropAspectLock.PORTRAIT_4_5.effectiveLabel(true))
+        assertEquals(5f / 4f, com.example.core.rendering.CropAspectLock.PORTRAIT_4_5.effectiveRatio(true)!!, 0.001f)
+        assertEquals(false, com.example.core.rendering.CropAspectLock.SQUARE.isFlippable)
     }
 }

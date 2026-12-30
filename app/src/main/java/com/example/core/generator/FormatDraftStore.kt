@@ -6,9 +6,13 @@ import java.io.File
 
 data class MemeFormatDraftBundle(
     val activeFormat: MemeFormatKind = MemeFormatKind.CHAT,
+    val aspectRatio: FormatAspectRatio = FormatAspectRatio.SQUARE,
     val chatConfig: FakeChatConfig = FakeChatConfig(),
     val newsConfig: BreakingNewsConfig = BreakingNewsConfig(),
-    val postConfig: SocialPostConfig = SocialPostConfig()
+    val postConfig: SocialPostConfig = SocialPostConfig(),
+    val quoteConfig: QuoteCardConfig = QuoteCardConfig(),
+    val pollConfig: PollCardConfig = PollCardConfig(),
+    val splitConfig: SplitCardConfig = SplitCardConfig()
 )
 
 data class NamedFormatPreset<T>(
@@ -32,9 +36,13 @@ object FormatDraftStore {
             file.parentFile?.mkdirs()
             val root = JSONObject().apply {
                 put("activeFormat", bundle.activeFormat.name)
+                put("aspectRatio", bundle.aspectRatio.name)
                 put("chat", encodeChat(bundle.chatConfig))
                 put("news", encodeNews(bundle.newsConfig))
                 put("post", encodePost(bundle.postConfig))
+                put("quote", encodeQuote(bundle.quoteConfig))
+                put("poll", encodePoll(bundle.pollConfig))
+                put("split", encodeSplit(bundle.splitConfig))
             }
             file.writeText(root.toString())
         }
@@ -46,10 +54,15 @@ object FormatDraftStore {
             val root = JSONObject(file.readText())
             val active = root.optString("activeFormat")
                 .let { name -> MemeFormatKind.entries.firstOrNull { it.name == name } ?: MemeFormatKind.CHAT }
+            val ratio = root.optString("aspectRatio")
+                .let { name -> FormatAspectRatio.entries.firstOrNull { it.name == name } ?: FormatAspectRatio.SQUARE }
             val chat = root.optJSONObject("chat")?.let { decodeChat(it) } ?: FakeChatConfig()
             val news = root.optJSONObject("news")?.let { decodeNews(it) } ?: BreakingNewsConfig()
             val post = root.optJSONObject("post")?.let { decodePost(it) } ?: SocialPostConfig()
-            MemeFormatDraftBundle(active, chat, news, post)
+            val quote = root.optJSONObject("quote")?.let { decodeQuote(it) } ?: QuoteCardConfig()
+            val poll = root.optJSONObject("poll")?.let { decodePoll(it) } ?: PollCardConfig()
+            val split = root.optJSONObject("split")?.let { decodeSplit(it) } ?: SplitCardConfig()
+            MemeFormatDraftBundle(active, ratio, chat, news, post, quote, poll, split)
         }.getOrNull()
     }
 
@@ -197,6 +210,135 @@ object FormatDraftStore {
         )
     )
 
+    fun quotePresets(): List<NamedFormatPreset<QuoteCardConfig>> = listOf(
+        NamedFormatPreset(
+            id = "quote_coffee_te",
+            label = "Chai Wisdom",
+            lang = "TE",
+            config = QuoteCardConfig(
+                theme = QuoteTheme.DARK_GOLD,
+                badgeText = "IMPORTANT NOTICE",
+                quoteText = "కష్టం వచ్చినప్పుడు భయపడకు...\nముందు కాఫీ తాగు, తర్వాత చూద్దాం.",
+                authorText = "Senior Philosopher",
+                footerTag = "@daily_wisdom"
+            )
+        ),
+        NamedFormatPreset(
+            id = "quote_monday_hi",
+            label = "Monday Truth",
+            lang = "HI",
+            config = QuoteCardConfig(
+                theme = QuoteTheme.CRIMSON_BOLD,
+                badgeText = "PUBLIC NOTICE",
+                quoteText = "संडे की शाम और सोमवार की सुबह...\nदोनों ही दिल को दुख देते हैं।",
+                authorText = "Office Survivors Club",
+                footerTag = "@chai_mood"
+            )
+        ),
+        NamedFormatPreset(
+            id = "quote_plan_en",
+            label = "Life Advice",
+            lang = "EN",
+            config = QuoteCardConfig(
+                theme = QuoteTheme.CREAM_PAPER,
+                badgeText = "REALITY CHECK",
+                quoteText = "My brain has 47 tabs open.\n12 are frozen, and I have no idea where the music is coming from.",
+                authorText = "Anonymous Thinker",
+                footerTag = "@meme_notes"
+            )
+        )
+    )
+
+    fun pollPresets(): List<NamedFormatPreset<PollCardConfig>> = listOf(
+        NamedFormatPreset(
+            id = "poll_chai_te",
+            label = "Chai vs Sleep",
+            lang = "TE",
+            config = PollCardConfig(
+                theme = PollTheme.MIDNIGHT,
+                badgeText = "LIVE POLL",
+                questionText = "ఆదివారం సాయంత్రం బెస్ట్ ప్లాన్ ఏది?",
+                optionAText = "వేడి చాయ్ + బజ్జీలు",
+                optionBText = "బ్లాంకెట్ వేసి మళ్ళీ నిద్ర",
+                optionAPercent = 68,
+                totalVotesLabel = "21.4K votes",
+                footerTag = "@meme_polls"
+            )
+        ),
+        NamedFormatPreset(
+            id = "poll_wfh_hi",
+            label = "WFH vs Office",
+            lang = "HI",
+            config = PollCardConfig(
+                theme = PollTheme.SUNSET,
+                badgeText = "HOT DEBATE",
+                questionText = "सुबह 9 बजे सबसे ज़्यादा मुश्किल क्या है?",
+                optionAText = "बेड से उठना",
+                optionBText = "ऑफिस कॉल जॉइन करना",
+                optionAPercent = 54,
+                totalVotesLabel = "32.1K votes",
+                footerTag = "@desi_polls"
+            )
+        ),
+        NamedFormatPreset(
+            id = "poll_weekend_en",
+            label = "Weekend Vibe",
+            lang = "EN",
+            config = PollCardConfig(
+                theme = PollTheme.LIGHT_CARD,
+                badgeText = "QUICK POLL",
+                questionText = "Which weekend feels shorter?",
+                optionAText = "Saturday afternoon",
+                optionBText = "Sunday entire day",
+                optionAPercent = 27,
+                totalVotesLabel = "18.9K votes",
+                footerTag = "@daily_votes"
+            )
+        )
+    )
+
+    fun splitPresets(): List<NamedFormatPreset<SplitCardConfig>> = listOf(
+        NamedFormatPreset(
+            id = "split_expectation_en",
+            label = "Expect vs Real",
+            lang = "EN",
+            config = SplitCardConfig(
+                orientation = SplitOrientation.SIDE_BY_SIDE,
+                headerText = "EXPECTATION vs REALITY",
+                leftLabel = "PLAN",
+                rightLabel = "REALITY",
+                accentHex = 0xFFFFD43BL.toInt(),
+                footerTag = "@meme_studio"
+            )
+        ),
+        NamedFormatPreset(
+            id = "split_salary_te",
+            label = "Salary Day",
+            lang = "TE",
+            config = SplitCardConfig(
+                orientation = SplitOrientation.SIDE_BY_SIDE,
+                headerText = "జీతం వచ్చిన రోజు vs 5 రోజుల తర్వాత",
+                leftLabel = "DAY 1",
+                rightLabel = "DAY 5",
+                accentHex = 0xFF00E676L.toInt(),
+                footerTag = "@troll_memes"
+            )
+        ),
+        NamedFormatPreset(
+            id = "split_monday_hi",
+            label = "Sun vs Mon",
+            lang = "HI",
+            config = SplitCardConfig(
+                orientation = SplitOrientation.TOP_BOTTOM,
+                headerText = "संडे मूड vs मंडे मूड",
+                leftLabel = "SUNDAY",
+                rightLabel = "MONDAY",
+                accentHex = 0xFFFF7043L.toInt(),
+                footerTag = "@chai_memes"
+            )
+        )
+    )
+
     private fun encodeChat(c: FakeChatConfig): JSONObject = JSONObject().apply {
         put("theme", c.theme.name)
         put("contactName", c.contactName)
@@ -210,6 +352,8 @@ object FormatDraftStore {
                     put("isOutgoing", m.isOutgoing)
                     put("timeLabel", m.timeLabel)
                     put("readStatus", m.readStatus.name)
+                    put("kind", m.kind.name)
+                    put("imagePath", m.imagePath ?: JSONObject.NULL)
                 })
             }
         })
@@ -223,13 +367,16 @@ object FormatDraftStore {
             for (i in 0 until msgsArr.length()) {
                 val m = msgsArr.optJSONObject(i) ?: continue
                 val status = m.optString("readStatus").let { n -> ChatReadStatus.entries.firstOrNull { it.name == n } ?: ChatReadStatus.READ }
+                val kind = m.optString("kind").let { n -> ChatMessageKind.entries.firstOrNull { it.name == n } ?: ChatMessageKind.TEXT }
                 msgs.add(
                     ChatMessageItem(
                         id = m.optString("id").ifBlank { "msg_$i" },
                         text = m.optString("text"),
                         isOutgoing = m.optBoolean("isOutgoing"),
                         timeLabel = m.optString("timeLabel", "10:42 PM"),
-                        readStatus = status
+                        readStatus = status,
+                        kind = kind,
+                        imagePath = if (m.isNull("imagePath")) null else m.optString("imagePath").ifBlank { null }
                     )
                 )
             }
@@ -296,6 +443,119 @@ object FormatDraftStore {
             repliesCount = o.optString("repliesCount", "4.2K"),
             repostsCount = o.optString("repostsCount", "18.9K"),
             likesCount = o.optString("likesCount", "124K")
+        )
+    }
+
+    private fun encodeQuote(q: QuoteCardConfig): JSONObject = JSONObject().apply {
+        put("theme", q.theme.name)
+        put("badgeText", q.badgeText)
+        put("quoteText", q.quoteText)
+        put("authorText", q.authorText)
+        put("footerTag", q.footerTag)
+        put("showQuoteMark", q.showQuoteMark)
+        put("backgroundImagePath", q.backgroundImagePath ?: JSONObject.NULL)
+    }
+
+    private fun decodeQuote(o: JSONObject): QuoteCardConfig {
+        val theme = o.optString("theme").let { n -> QuoteTheme.entries.firstOrNull { it.name == n } ?: QuoteTheme.DARK_GOLD }
+        return QuoteCardConfig(
+            theme = theme,
+            badgeText = o.optString("badgeText", "IMPORTANT NOTICE"),
+            quoteText = o.optString("quoteText"),
+            authorText = o.optString("authorText"),
+            footerTag = o.optString("footerTag"),
+            showQuoteMark = o.optBoolean("showQuoteMark", true),
+            backgroundImagePath = if (o.isNull("backgroundImagePath")) null else o.optString("backgroundImagePath").ifBlank { null }
+        )
+    }
+
+    private fun encodePoll(p: PollCardConfig): JSONObject = JSONObject().apply {
+        put("theme", p.theme.name)
+        put("badgeText", p.badgeText)
+        put("questionText", p.questionText)
+        put("optionAText", p.optionAText)
+        put("optionBText", p.optionBText)
+        put("optionCText", p.optionCText)
+        put("optionDText", p.optionDText)
+        put("optionCount", p.optionCount.coerceIn(2, 4))
+        put("optionAPercent", p.optionAPercent.coerceIn(0, 100))
+        put("optionBPercent", p.optionBPercent.coerceIn(0, 100))
+        put("optionCPercent", p.optionCPercent.coerceIn(0, 100))
+        put("optionDPercent", p.optionDPercent.coerceIn(0, 100))
+        put("authorName", p.authorName)
+        put("authorAvatarPath", p.authorAvatarPath ?: JSONObject.NULL)
+        put("totalVotesLabel", p.totalVotesLabel)
+        put("footerTag", p.footerTag)
+    }
+
+    private fun decodePoll(o: JSONObject): PollCardConfig {
+        val theme = o.optString("theme").let { n -> PollTheme.entries.firstOrNull { it.name == n } ?: PollTheme.MIDNIGHT }
+        val pctA = o.optInt("optionAPercent", 64).coerceIn(0, 100)
+        return PollCardConfig(
+            theme = theme,
+            badgeText = o.optString("badgeText", "LIVE POLL"),
+            questionText = o.optString("questionText"),
+            optionAText = o.optString("optionAText"),
+            optionBText = o.optString("optionBText"),
+            optionCText = o.optString("optionCText", "Pretend Wi-Fi is down"),
+            optionDText = o.optString("optionDText", "Order biryani first"),
+            optionCount = o.optInt("optionCount", 2).coerceIn(2, 4),
+            optionAPercent = pctA,
+            optionBPercent = o.optInt("optionBPercent", 100 - pctA).coerceIn(0, 100),
+            optionCPercent = o.optInt("optionCPercent", 0).coerceIn(0, 100),
+            optionDPercent = o.optInt("optionDPercent", 0).coerceIn(0, 100),
+            authorName = o.optString("authorName", ""),
+            authorAvatarPath = if (o.isNull("authorAvatarPath")) null else o.optString("authorAvatarPath").ifBlank { null },
+            totalVotesLabel = o.optString("totalVotesLabel", "14.8K votes"),
+            footerTag = o.optString("footerTag", "@meme_polls")
+        )
+    }
+
+    private fun encodeSplit(s: SplitCardConfig): JSONObject = JSONObject().apply {
+        put("orientation", s.orientation.name)
+        put("headerText", s.headerText)
+        put("leftLabel", s.leftLabel)
+        put("rightLabel", s.rightLabel)
+        put("leftImagePath", s.leftImagePath ?: JSONObject.NULL)
+        put("rightImagePath", s.rightImagePath ?: JSONObject.NULL)
+        put("leftZoom", s.leftZoom.toDouble())
+        put("leftPanX", s.leftPanX.toDouble())
+        put("leftPanY", s.leftPanY.toDouble())
+        put("rightZoom", s.rightZoom.toDouble())
+        put("rightPanX", s.rightPanX.toDouble())
+        put("rightPanY", s.rightPanY.toDouble())
+        put("dividerWidthDp", s.dividerWidthDp.toDouble())
+        put("dividerColorHex", s.dividerColorHex)
+        put("labelPlacement", s.labelPlacement.name)
+        put("accentHex", s.accentHex)
+        put("footerTag", s.footerTag)
+    }
+
+    private fun decodeSplit(o: JSONObject): SplitCardConfig {
+        val orientation = o.optString("orientation").let { n ->
+            SplitOrientation.entries.firstOrNull { it.name == n } ?: SplitOrientation.SIDE_BY_SIDE
+        }
+        val labelPlacement = o.optString("labelPlacement").let { n ->
+            SplitLabelPlacement.entries.firstOrNull { it.name == n } ?: SplitLabelPlacement.BOTTOM
+        }
+        return SplitCardConfig(
+            orientation = orientation,
+            headerText = o.optString("headerText", "EXPECTATION vs REALITY"),
+            leftLabel = o.optString("leftLabel", "BEFORE"),
+            rightLabel = o.optString("rightLabel", "AFTER"),
+            leftImagePath = if (o.isNull("leftImagePath")) null else o.optString("leftImagePath").ifBlank { null },
+            rightImagePath = if (o.isNull("rightImagePath")) null else o.optString("rightImagePath").ifBlank { null },
+            leftZoom = o.optDouble("leftZoom", 1.0).toFloat().coerceIn(1f, 4f),
+            leftPanX = o.optDouble("leftPanX", 0.0).toFloat().coerceIn(-1f, 1f),
+            leftPanY = o.optDouble("leftPanY", 0.0).toFloat().coerceIn(-1f, 1f),
+            rightZoom = o.optDouble("rightZoom", 1.0).toFloat().coerceIn(1f, 4f),
+            rightPanX = o.optDouble("rightPanX", 0.0).toFloat().coerceIn(-1f, 1f),
+            rightPanY = o.optDouble("rightPanY", 0.0).toFloat().coerceIn(-1f, 1f),
+            dividerWidthDp = o.optDouble("dividerWidthDp", 14.0).toFloat().coerceIn(0f, 44f),
+            dividerColorHex = o.optInt("dividerColorHex", 0xFF0A0D14L.toInt()),
+            labelPlacement = labelPlacement,
+            accentHex = o.optInt("accentHex", 0xFFFFD43BL.toInt()),
+            footerTag = o.optString("footerTag", "@meme_studio")
         )
     }
 }

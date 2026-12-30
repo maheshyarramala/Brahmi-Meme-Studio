@@ -168,7 +168,9 @@ object StickerArtRenderer {
         strokeWidth: Float,
         alpha: Int = 255,
         label: String = "",
-        tailDir: BubbleTailDir = BubbleTailDir.BOTTOM_LEFT
+        tailDir: BubbleTailDir = BubbleTailDir.BOTTOM_LEFT,
+        labelTypeface: Typeface? = null,
+        labelColorOverride: Int? = null
     ) {
         val hw = width / 2f
         val hh = height / 2f
@@ -255,8 +257,15 @@ object StickerArtRenderer {
                     }
                     close()
                 }
-                canvas.drawPath(path, fillPaint)
-                if (strokeWidth > 0f) canvas.drawPath(path, strokePaint)
+                val seamlessOpaque = Color.alpha(fillColor) >= 245 && strokeWidth > 0f
+                if (seamlessOpaque) {
+                    val outerStroke = Paint(strokePaint).apply { this.strokeWidth = strokeWidth * 2f }
+                    canvas.drawPath(path, outerStroke)
+                    canvas.drawPath(path, fillPaint)
+                } else {
+                    canvas.drawPath(path, fillPaint)
+                    if (strokeWidth > 0f) canvas.drawPath(path, strokePaint)
+                }
             }
             ShapeKind.SPEECH_THOUGHT -> {
                 val body = if (tailDir == BubbleTailDir.TOP_LEFT) {
@@ -264,17 +273,31 @@ object StickerArtRenderer {
                 } else {
                     RectF(-hw, -hh, hw, hh * 0.72f)
                 }
-                canvas.drawOval(body, fillPaint)
-                if (strokeWidth > 0f) canvas.drawOval(body, strokePaint)
                 val (cx1, cy1, cx2, cy2) = when (tailDir) {
                     BubbleTailDir.BOTTOM_LEFT -> floatArrayOf(-hw * 0.32f, hh * 0.85f, -hw * 0.46f, hh * 1.10f)
                     BubbleTailDir.BOTTOM_CENTER -> floatArrayOf(0f, hh * 0.86f, 0f, hh * 1.12f)
                     BubbleTailDir.BOTTOM_RIGHT -> floatArrayOf(hw * 0.32f, hh * 0.85f, hw * 0.46f, hh * 1.10f)
                     BubbleTailDir.TOP_LEFT -> floatArrayOf(-hw * 0.32f, -hh * 0.85f, -hw * 0.46f, -hh * 1.10f)
                 }
-                canvas.drawCircle(cx1, cy1, min(hw, hh) * 0.18f, fillPaint)
-                if (strokeWidth > 0f) canvas.drawCircle(cx1, cy1, min(hw, hh) * 0.18f, strokePaint)
-                canvas.drawCircle(cx2, cy2, min(hw, hh) * 0.10f, fillPaint)
+                val r1 = min(hw, hh) * 0.18f
+                val r2 = min(hw, hh) * 0.10f
+                val seamlessOpaque = Color.alpha(fillColor) >= 245 && strokeWidth > 0f
+                if (seamlessOpaque) {
+                    val outerStroke = Paint(strokePaint).apply { this.strokeWidth = strokeWidth * 2f }
+                    canvas.drawOval(body, outerStroke)
+                    canvas.drawCircle(cx1, cy1, r1, outerStroke)
+                    canvas.drawCircle(cx2, cy2, r2, outerStroke)
+                    canvas.drawOval(body, fillPaint)
+                    canvas.drawCircle(cx1, cy1, r1, fillPaint)
+                    canvas.drawCircle(cx2, cy2, r2, fillPaint)
+                } else {
+                    canvas.drawOval(body, fillPaint)
+                    if (strokeWidth > 0f) canvas.drawOval(body, strokePaint)
+                    canvas.drawCircle(cx1, cy1, r1, fillPaint)
+                    if (strokeWidth > 0f) canvas.drawCircle(cx1, cy1, r1, strokePaint)
+                    canvas.drawCircle(cx2, cy2, r2, fillPaint)
+                    if (strokeWidth > 0f) canvas.drawCircle(cx2, cy2, r2, strokePaint)
+                }
             }
             ShapeKind.SPEECH_SHOUT -> {
                 val path = createStarPath(points = 10, outerR = min(hw, hh) * 1.05f, innerR = min(hw, hh) * 0.62f, scaleX = hw / min(hw, hh), scaleY = hh / min(hw, hh))
@@ -283,10 +306,16 @@ object StickerArtRenderer {
             }
         }
         if (label.isNotBlank()) {
-            val availW = (width * 0.78f).toInt().coerceAtLeast(32)
+            val availW = (width * if (kind == ShapeKind.ARROW_RIGHT) 0.58f else 0.78f).toInt().coerceAtLeast(32)
+            val resolvedLabelColor = labelColorOverride ?: if (strokeWidth <= 0.5f || (strokeColor and 0x00FFFFFF) == (fillColor and 0x00FFFFFF)) {
+                val luminance = (0.299 * Color.red(fillColor) + 0.587 * Color.green(fillColor) + 0.114 * Color.blue(fillColor)) / 255.0
+                if (luminance > 0.58) Color.rgb(17, 21, 32) else Color.WHITE
+            } else {
+                strokeColor
+            }
             val lp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = withAlpha(strokeColor, alpha)
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = withAlpha(resolvedLabelColor, alpha)
+                typeface = labelTypeface ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textSize = when {
                     label.length > 26 -> min(height * 0.22f, width * 0.12f)
                     label.length > 12 -> min(height * 0.27f, width * 0.15f)
@@ -297,13 +326,14 @@ object StickerArtRenderer {
                 .setAlignment(Layout.Alignment.ALIGN_CENTER)
                 .setIncludePad(false)
                 .build()
+            val xOffset = if (kind == ShapeKind.ARROW_RIGHT) -hw * 0.16f else 0f
             val yOffset = when {
                 kind == ShapeKind.SPEECH_ROUND || kind == ShapeKind.SPEECH_THOUGHT ->
                     if (tailDir == BubbleTailDir.TOP_LEFT) hh * 0.14f else -hh * 0.14f
                 else -> 0f
             }
             canvas.save()
-            canvas.translate(-layout.width / 2f, yOffset - layout.height / 2f)
+            canvas.translate(xOffset - layout.width / 2f, yOffset - layout.height / 2f)
             layout.draw(canvas)
             canvas.restore()
         }

@@ -13,6 +13,7 @@ import com.example.domain.model.CollageProjectDocument
 import com.example.domain.model.CropMaskShape
 import com.example.domain.model.DrawingLayer
 import com.example.domain.model.DrawingStroke
+import com.example.domain.model.GradientScrimMode
 import com.example.domain.model.ImageAdjustments
 import com.example.domain.model.ImageFilterPreset
 import com.example.domain.model.ImageOverlayLayer
@@ -20,10 +21,13 @@ import com.example.domain.model.ImageProjectDocument
 import com.example.domain.model.Keyframe
 import com.example.domain.model.KeyframeEasing
 import com.example.domain.model.MemeLayer
+import com.example.domain.model.OverlayMaskShape
+import com.example.domain.model.SafeAreaPreset
 import com.example.domain.model.ShapeKind
 import com.example.domain.model.ShapeLayer
 import com.example.domain.model.StickerLayer
 import com.example.domain.model.StrokePoint
+import com.example.domain.model.TemplatePhotoSlot
 import com.example.domain.model.TextAlignMode
 import com.example.domain.model.TextLayer
 import com.example.domain.model.TextOverlayClip
@@ -57,14 +61,48 @@ object ProjectSerializer {
         root.put("baseImagePath", doc.baseImagePath ?: JSONObject.NULL)
         root.put("baseDrawableName", doc.baseDrawableName ?: JSONObject.NULL)
         root.put("basePanelSplitColors", JSONArray(doc.basePanelSplitColors))
+        val slotsArr = JSONArray()
+        doc.photoSlots.forEach { slot ->
+            slotsArr.put(JSONObject().apply {
+                put("id", slot.id)
+                put("label", slot.label)
+                put("left", slot.left.toDouble())
+                put("top", slot.top.toDouble())
+                put("right", slot.right.toDouble())
+                put("bottom", slot.bottom.toDouble())
+                put("placeholderColorHex", slot.placeholderColorHex)
+                put("imagePath", slot.imagePath ?: JSONObject.NULL)
+                put("zoom", slot.zoom.toDouble())
+                put("panX", slot.panX.toDouble())
+                put("panY", slot.panY.toDouble())
+            })
+        }
+        root.put("photoSlots", slotsArr)
+        root.put("frameWidthPx", doc.frameWidthPx.toDouble())
+        root.put("frameColorHex", doc.frameColorHex)
+        root.put("headerBarHeightFraction", doc.headerBarHeightFraction.toDouble())
+        root.put("headerBarColorHex", doc.headerBarColorHex)
         root.put("showSafeArea", doc.showSafeArea)
+        root.put("safeAreaPreset", doc.safeAreaPreset.name)
 
         val adj = JSONObject().apply {
             put("brightness", doc.baseAdjustments.brightness.toDouble())
             put("contrast", doc.baseAdjustments.contrast.toDouble())
             put("saturation", doc.baseAdjustments.saturation.toDouble())
+            put("warmth", doc.baseAdjustments.warmth.toDouble())
+            put("tint", doc.baseAdjustments.tint.toDouble())
+            put("highlights", doc.baseAdjustments.highlights.toDouble())
+            put("shadows", doc.baseAdjustments.shadows.toDouble())
+            put("sharpen", doc.baseAdjustments.sharpen.toDouble())
+            put("fade", doc.baseAdjustments.fade.toDouble())
+            put("vignette", doc.baseAdjustments.vignette.toDouble())
+            put("grain", doc.baseAdjustments.grain.toDouble())
             put("blurRadius", doc.baseAdjustments.blurRadius.toDouble())
             put("filterPreset", doc.baseAdjustments.filterPreset.name)
+            put("filterStrength", doc.baseAdjustments.filterStrength.toDouble())
+            put("scrimMode", doc.baseAdjustments.scrimMode.name)
+            put("scrimIntensity", doc.baseAdjustments.scrimIntensity.toDouble())
+            put("scrimColorHex", doc.baseAdjustments.scrimColorHex)
             put("cropLeft", doc.baseAdjustments.cropLeft.toDouble())
             put("cropTop", doc.baseAdjustments.cropTop.toDouble())
             put("cropRight", doc.baseAdjustments.cropRight.toDouble())
@@ -98,6 +136,7 @@ object ProjectSerializer {
                     obj.put("isItalic", layer.isItalic)
                     obj.put("isAllCaps", layer.isAllCaps)
                     obj.put("textColorHex", layer.textColorHex)
+                    obj.put("highlightColorHex", layer.highlightColorHex)
                     obj.put("gradientEnabled", layer.gradientEnabled)
                     obj.put("gradientEndColorHex", layer.gradientEndColorHex)
                     obj.put("strokeColorHex", layer.strokeColorHex)
@@ -105,6 +144,8 @@ object ProjectSerializer {
                     obj.put("shadowEnabled", layer.shadowEnabled)
                     obj.put("shadowColorHex", layer.shadowColorHex)
                     obj.put("shadowRadiusPx", layer.shadowRadiusPx.toDouble())
+                    obj.put("shadowOffsetX", layer.shadowOffsetX.toDouble())
+                    obj.put("shadowOffsetY", layer.shadowOffsetY.toDouble())
                     obj.put("backgroundColorHex", layer.backgroundColorHex)
                     obj.put("backgroundCornerPx", layer.backgroundCornerPx.toDouble())
                     obj.put("backgroundPaddingPx", layer.backgroundPaddingPx.toDouble())
@@ -114,6 +155,7 @@ object ProjectSerializer {
                     obj.put("maxWidthFraction", layer.maxWidthFraction.toDouble())
                     obj.put("depth3dPx", layer.depth3dPx.toDouble())
                     obj.put("depth3dColorHex", layer.depth3dColorHex)
+                    obj.put("depth3dAngleDeg", layer.depth3dAngleDeg.toDouble())
                     obj.put("curveDeg", layer.curveDeg.toDouble())
                     obj.put("reflectionEnabled", layer.reflectionEnabled)
                     obj.put("reflectionOpacity", layer.reflectionOpacity.toDouble())
@@ -139,6 +181,8 @@ object ProjectSerializer {
                     obj.put("strokeWidthPx", layer.strokeWidthPx.toDouble())
                     obj.put("labelText", layer.labelText)
                     obj.put("tailDir", layer.tailDir.name)
+                    obj.put("labelColorHex", layer.labelColorHex)
+                    obj.put("labelFontId", layer.labelFontId)
                 }
                 is ImageOverlayLayer -> {
                     obj.put("layerType", "IMAGE")
@@ -147,11 +191,29 @@ object ProjectSerializer {
                     obj.put("cornerRadiusPx", layer.cornerRadiusPx.toDouble())
                     obj.put("borderColorHex", layer.borderColorHex)
                     obj.put("borderWidthPx", layer.borderWidthPx.toDouble())
+                    obj.put("outlineWidthPx", layer.outlineWidthPx.toDouble())
+                    obj.put("outlineColorHex", layer.outlineColorHex)
+                    obj.put("maskShape", layer.maskShape.name)
+                    obj.put("shadowEnabled", layer.shadowEnabled)
+                    obj.put("shadowColorHex", layer.shadowColorHex)
+                    obj.put("shadowRadiusPx", layer.shadowRadiusPx.toDouble())
+                    obj.put("shadowOffsetY", layer.shadowOffsetY.toDouble())
                     obj.put("blendMode", layer.blendMode.name)
                     obj.put("brightness", layer.brightness.toDouble())
                     obj.put("contrast", layer.contrast.toDouble())
+                    obj.put("saturation", layer.saturation.toDouble())
+                    obj.put("warmth", layer.warmth.toDouble())
+                    obj.put("blurRadius", layer.blurRadius.toDouble())
+                    obj.put("filterPreset", layer.filterPreset.name)
+                    obj.put("flipHorizontal", layer.flipHorizontal)
+                    obj.put("flipVertical", layer.flipVertical)
+                    obj.put("maskFeatherPx", layer.maskFeatherPx.toDouble())
                     obj.put("skewX", layer.skewX.toDouble())
                     obj.put("skewY", layer.skewY.toDouble())
+                    obj.put("cropLeft", layer.cropLeft.toDouble())
+                    obj.put("cropTop", layer.cropTop.toDouble())
+                    obj.put("cropRight", layer.cropRight.toDouble())
+                    obj.put("cropBottom", layer.cropBottom.toDouble())
                 }
                 is DrawingLayer -> {
                     obj.put("layerType", "DRAWING")
@@ -168,6 +230,7 @@ object ProjectSerializer {
                             put("style", s.style.name)
                             put("colorHex", s.colorHex)
                             put("widthFraction", s.widthFraction.toDouble())
+                            put("opacity", s.opacity.toDouble())
                             put("points", ptsArr)
                         })
                     }
@@ -187,14 +250,48 @@ object ProjectSerializer {
         if (splitArr != null) {
             for (i in 0 until splitArr.length()) splitColors.add(splitArr.optLong(i))
         }
+        val photoSlots = mutableListOf<TemplatePhotoSlot>()
+        val slotsJson = root.optJSONArray("photoSlots")
+        if (slotsJson != null) {
+            for (i in 0 until slotsJson.length()) {
+                val s = slotsJson.optJSONObject(i) ?: continue
+                photoSlots.add(
+                    TemplatePhotoSlot(
+                        id = s.optString("id", "slot_$i"),
+                        label = s.optString("label", "Photo ${i + 1}"),
+                        left = s.optDouble("left", 0.0).toFloat(),
+                        top = s.optDouble("top", 0.0).toFloat(),
+                        right = s.optDouble("right", 1.0).toFloat(),
+                        bottom = s.optDouble("bottom", 1.0).toFloat(),
+                        placeholderColorHex = s.optLong("placeholderColorHex", 0xFF283044L),
+                        imagePath = s.optString("imagePath").takeIf { it.isNotBlank() && it != "null" },
+                        zoom = s.optDouble("zoom", 1.0).toFloat().coerceIn(1f, 4f),
+                        panX = s.optDouble("panX", 0.0).toFloat().coerceIn(-1f, 1f),
+                        panY = s.optDouble("panY", 0.0).toFloat().coerceIn(-1f, 1f)
+                    )
+                )
+            }
+        }
         val adjObj = root.optJSONObject("baseAdjustments")
         val adjustments = if (adjObj != null) {
             ImageAdjustments(
                 brightness = adjObj.optDouble("brightness", 0.0).toFloat(),
                 contrast = adjObj.optDouble("contrast", 1.0).toFloat(),
                 saturation = adjObj.optDouble("saturation", 1.0).toFloat(),
+                warmth = adjObj.optDouble("warmth", 0.0).toFloat(),
+                tint = adjObj.optDouble("tint", 0.0).toFloat(),
+                highlights = adjObj.optDouble("highlights", 0.0).toFloat(),
+                shadows = adjObj.optDouble("shadows", 0.0).toFloat(),
+                sharpen = adjObj.optDouble("sharpen", 0.0).toFloat(),
+                fade = adjObj.optDouble("fade", 0.0).toFloat(),
+                vignette = adjObj.optDouble("vignette", 0.0).toFloat(),
+                grain = adjObj.optDouble("grain", 0.0).toFloat(),
                 blurRadius = adjObj.optDouble("blurRadius", 0.0).toFloat(),
                 filterPreset = enumOrDefault(adjObj.optString("filterPreset"), ImageFilterPreset.NONE),
+                filterStrength = adjObj.optDouble("filterStrength", 1.0).toFloat().coerceIn(0f, 1f),
+                scrimMode = enumOrDefault(adjObj.optString("scrimMode"), GradientScrimMode.NONE),
+                scrimIntensity = adjObj.optDouble("scrimIntensity", 0.65).toFloat(),
+                scrimColorHex = adjObj.optLong("scrimColorHex", 0xFF000000L),
                 cropLeft = adjObj.optDouble("cropLeft", 0.0).toFloat(),
                 cropTop = adjObj.optDouble("cropTop", 0.0).toFloat(),
                 cropRight = adjObj.optDouble("cropRight", 1.0).toFloat(),
@@ -232,6 +329,7 @@ object ProjectSerializer {
                             isItalic = obj.optBoolean("isItalic", false),
                             isAllCaps = obj.optBoolean("isAllCaps", false),
                             textColorHex = obj.optLong("textColorHex", 0xFFFFFFFF),
+                            highlightColorHex = obj.optLong("highlightColorHex", 0xFFFFE02AL),
                             gradientEnabled = obj.optBoolean("gradientEnabled", false),
                             gradientEndColorHex = obj.optLong("gradientEndColorHex", 0xFF00D2FF),
                             strokeColorHex = obj.optLong("strokeColorHex", 0xFF000000),
@@ -239,6 +337,8 @@ object ProjectSerializer {
                             shadowEnabled = obj.optBoolean("shadowEnabled", true),
                             shadowColorHex = obj.optLong("shadowColorHex", 0xAA000000),
                             shadowRadiusPx = obj.optDouble("shadowRadiusPx", 8.0).toFloat(),
+                            shadowOffsetX = obj.optDouble("shadowOffsetX", 0.0).toFloat(),
+                            shadowOffsetY = obj.optDouble("shadowOffsetY", 4.0).toFloat(),
                             backgroundColorHex = obj.optLong("backgroundColorHex", 0L),
                             backgroundCornerPx = obj.optDouble("backgroundCornerPx", 18.0).toFloat(),
                             backgroundPaddingPx = obj.optDouble("backgroundPaddingPx", 18.0).toFloat(),
@@ -248,6 +348,7 @@ object ProjectSerializer {
                             maxWidthFraction = obj.optDouble("maxWidthFraction", 0.90).toFloat(),
                             depth3dPx = obj.optDouble("depth3dPx", 0.0).toFloat(),
                             depth3dColorHex = obj.optLong("depth3dColorHex", 0xFF141828),
+                            depth3dAngleDeg = obj.optDouble("depth3dAngleDeg", 53.0).toFloat(),
                             curveDeg = obj.optDouble("curveDeg", 0.0).toFloat(),
                             reflectionEnabled = obj.optBoolean("reflectionEnabled", false),
                             reflectionOpacity = obj.optDouble("reflectionOpacity", 0.35).toFloat(),
@@ -279,7 +380,9 @@ object ProjectSerializer {
                             strokeColorHex = obj.optLong("strokeColorHex", 0xFF111520),
                             strokeWidthPx = obj.optDouble("strokeWidthPx", 6.0).toFloat(),
                             labelText = obj.optString("labelText", ""),
-                            tailDir = enumOrDefault(obj.optString("tailDir"), BubbleTailDir.BOTTOM_LEFT)
+                            tailDir = enumOrDefault(obj.optString("tailDir"), BubbleTailDir.BOTTOM_LEFT),
+                            labelColorHex = obj.optLong("labelColorHex", 0L),
+                            labelFontId = obj.optString("labelFontId", "noto_sans_telugu").ifBlank { "noto_sans_telugu" }
                         )
                     )
                     "IMAGE" -> layers.add(
@@ -292,11 +395,29 @@ object ProjectSerializer {
                             cornerRadiusPx = obj.optDouble("cornerRadiusPx", 16.0).toFloat(),
                             borderColorHex = obj.optLong("borderColorHex", 0L),
                             borderWidthPx = obj.optDouble("borderWidthPx", 0.0).toFloat(),
+                            outlineWidthPx = obj.optDouble("outlineWidthPx", 0.0).toFloat().coerceIn(0f, 28f),
+                            outlineColorHex = obj.optLong("outlineColorHex", 0xFFFFFFFFL),
+                            maskShape = enumOrDefault(obj.optString("maskShape"), OverlayMaskShape.ROUNDED_RECT),
+                            shadowEnabled = obj.optBoolean("shadowEnabled", false),
+                            shadowColorHex = obj.optLong("shadowColorHex", 0xAA000000L),
+                            shadowRadiusPx = obj.optDouble("shadowRadiusPx", 14.0).toFloat(),
+                            shadowOffsetY = obj.optDouble("shadowOffsetY", 6.0).toFloat(),
                             blendMode = enumOrDefault(obj.optString("blendMode"), BlendModeOption.NORMAL),
                             brightness = obj.optDouble("brightness", 0.0).toFloat(),
                             contrast = obj.optDouble("contrast", 1.0).toFloat(),
+                            saturation = obj.optDouble("saturation", 1.0).toFloat(),
+                            warmth = obj.optDouble("warmth", 0.0).toFloat(),
+                            blurRadius = obj.optDouble("blurRadius", 0.0).toFloat().coerceIn(0f, 25f),
+                            filterPreset = enumOrDefault(obj.optString("filterPreset"), ImageFilterPreset.NONE),
+                            flipHorizontal = obj.optBoolean("flipHorizontal", false),
+                            flipVertical = obj.optBoolean("flipVertical", false),
+                            maskFeatherPx = obj.optDouble("maskFeatherPx", 0.0).toFloat().coerceIn(0f, 40f),
                             skewX = obj.optDouble("skewX", 0.0).toFloat(),
-                            skewY = obj.optDouble("skewY", 0.0).toFloat()
+                            skewY = obj.optDouble("skewY", 0.0).toFloat(),
+                            cropLeft = obj.optDouble("cropLeft", 0.0).toFloat().coerceIn(0f, 0.88f),
+                            cropTop = obj.optDouble("cropTop", 0.0).toFloat().coerceIn(0f, 0.88f),
+                            cropRight = obj.optDouble("cropRight", 1.0).toFloat().coerceIn(0.12f, 1f),
+                            cropBottom = obj.optDouble("cropBottom", 1.0).toFloat().coerceIn(0.12f, 1f)
                         )
                     )
                     "DRAWING" -> {
@@ -323,6 +444,7 @@ object ProjectSerializer {
                                         style = enumOrDefault(sObj.optString("style"), BrushStyle.PEN),
                                         colorHex = sObj.optLong("colorHex", 0xFFFFD43BL),
                                         widthFraction = sObj.optDouble("widthFraction", 0.016).toFloat(),
+                                        opacity = sObj.optDouble("opacity", 1.0).toFloat().coerceIn(0.1f, 1f),
                                         points = pts
                                     )
                                 )
@@ -355,9 +477,21 @@ object ProjectSerializer {
             baseImagePath = root.optString("baseImagePath").takeIf { it.isNotBlank() && it != "null" },
             baseDrawableName = root.optString("baseDrawableName").takeIf { it.isNotBlank() && it != "null" },
             basePanelSplitColors = splitColors,
+            photoSlots = photoSlots,
             baseAdjustments = adjustments,
+            frameWidthPx = root.optDouble("frameWidthPx", 0.0).toFloat(),
+            frameColorHex = root.optLong("frameColorHex", 0xFFFFFFFFL),
+            headerBarHeightFraction = root.optDouble("headerBarHeightFraction", 0.0).toFloat(),
+            headerBarColorHex = root.optLong("headerBarColorHex", 0xFFFFFFFFL),
             layers = layers,
-            showSafeArea = root.optBoolean("showSafeArea", false)
+            showSafeArea = root.optBoolean("showSafeArea", false),
+            safeAreaPreset = if (root.has("safeAreaPreset")) {
+                enumOrDefault(root.optString("safeAreaPreset"), SafeAreaPreset.NONE)
+            } else if (root.optBoolean("showSafeArea", false)) {
+                SafeAreaPreset.IG_REEL
+            } else {
+                SafeAreaPreset.NONE
+            }
         )
     }
 
@@ -372,6 +506,7 @@ object ProjectSerializer {
         root.put("fps", doc.fps)
         root.put("backgroundColorHex", doc.backgroundColorHex)
         root.put("showSafeArea", doc.showSafeArea)
+        root.put("safeAreaPreset", doc.safeAreaPreset.name)
         root.put("blurredBgEnabled", doc.blurredBgEnabled)
         root.put("autoDuckMusic", doc.autoDuckMusic)
         root.put("beatMarkersMs", JSONArray(doc.beatMarkersMs))
@@ -416,6 +551,10 @@ object ProjectSerializer {
                     put("pipScale", c.pipScale.toDouble())
                     put("pipX", c.pipX.toDouble())
                     put("pipY", c.pipY.toDouble())
+                    put("pipCornerRadiusDp", c.pipCornerRadiusDp.toDouble())
+                    put("pipBorderWidthDp", c.pipBorderWidthDp.toDouble())
+                    put("pipBorderColorHex", c.pipBorderColorHex)
+                    put("pipShadowEnabled", c.pipShadowEnabled)
                     put("opacity", c.opacity.toDouble())
                     put("cropLeft", c.cropLeft.toDouble())
                     put("cropTop", c.cropTop.toDouble())
@@ -525,6 +664,10 @@ object ProjectSerializer {
                                 pipScale = c.optDouble("pipScale", 1.0).toFloat(),
                                 pipX = c.optDouble("pipX", 0.5).toFloat(),
                                 pipY = c.optDouble("pipY", 0.5).toFloat(),
+                                pipCornerRadiusDp = c.optDouble("pipCornerRadiusDp", 10.0).toFloat(),
+                                pipBorderWidthDp = c.optDouble("pipBorderWidthDp", 0.0).toFloat(),
+                                pipBorderColorHex = c.optLong("pipBorderColorHex", 0xFFFFFFFFL),
+                                pipShadowEnabled = c.optBoolean("pipShadowEnabled", false),
                                 opacity = c.optDouble("opacity", 1.0).toFloat(),
                                 cropLeft = c.optDouble("cropLeft", 0.0).toFloat(),
                                 cropTop = c.optDouble("cropTop", 0.0).toFloat(),
@@ -630,6 +773,13 @@ object ProjectSerializer {
             fps = root.optInt("fps", 30),
             backgroundColorHex = root.optLong("backgroundColorHex", 0xFF0A0D14),
             showSafeArea = root.optBoolean("showSafeArea", false),
+            safeAreaPreset = if (root.has("safeAreaPreset")) {
+                enumOrDefault(root.optString("safeAreaPreset"), SafeAreaPreset.NONE)
+            } else if (root.optBoolean("showSafeArea", false)) {
+                SafeAreaPreset.IG_REEL
+            } else {
+                SafeAreaPreset.NONE
+            },
             blurredBgEnabled = root.optBoolean("blurredBgEnabled", false),
             autoDuckMusic = root.optBoolean("autoDuckMusic", false),
             beatMarkersMs = buildList {
@@ -714,6 +864,14 @@ object ProjectSerializer {
                 put("freeY", c.freeY.toDouble())
                 put("freeScale", c.freeScale.toDouble())
                 put("freeRotationDeg", c.freeRotationDeg.toDouble())
+                put("flipHorizontal", c.flipHorizontal)
+                put("flipVertical", c.flipVertical)
+                put("borderWidthPx", c.borderWidthPx.toDouble())
+                put("borderColorHex", c.borderColorHex)
+                put("cropLeft", c.cropLeft.toDouble())
+                put("cropTop", c.cropTop.toDouble())
+                put("cropRight", c.cropRight.toDouble())
+                put("cropBottom", c.cropBottom.toDouble())
             })
         }
         root.put("cells", cellsArr)
@@ -755,7 +913,15 @@ object ProjectSerializer {
                         freeX = o.optDouble("freeX", 0.5).toFloat(),
                         freeY = o.optDouble("freeY", 0.5).toFloat(),
                         freeScale = o.optDouble("freeScale", 0.44).toFloat(),
-                        freeRotationDeg = o.optDouble("freeRotationDeg", 0.0).toFloat()
+                        freeRotationDeg = o.optDouble("freeRotationDeg", 0.0).toFloat(),
+                        flipHorizontal = o.optBoolean("flipHorizontal", false),
+                        flipVertical = o.optBoolean("flipVertical", false),
+                        borderWidthPx = o.optDouble("borderWidthPx", 0.0).toFloat().coerceIn(0f, 32f),
+                        borderColorHex = o.optLong("borderColorHex", 0xFFFFFFFFL),
+                        cropLeft = o.optDouble("cropLeft", 0.0).toFloat().coerceIn(0f, 0.9f),
+                        cropTop = o.optDouble("cropTop", 0.0).toFloat().coerceIn(0f, 0.9f),
+                        cropRight = o.optDouble("cropRight", 1.0).toFloat().coerceIn(0.1f, 1f),
+                        cropBottom = o.optDouble("cropBottom", 1.0).toFloat().coerceIn(0.1f, 1f)
                     )
                 )
             }

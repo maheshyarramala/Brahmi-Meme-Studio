@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -25,8 +27,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Favorite
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +77,8 @@ import com.example.domain.model.MemeTemplate
 import com.example.domain.model.ProjectSummary
 import com.example.domain.model.ProjectType
 import com.example.feature.templates.TemplatePreviewSurface
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.horizontalScrollFade
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.StudioCoral
@@ -101,10 +106,16 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 840.dp),
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
@@ -142,7 +153,7 @@ fun HomeScreen(
                         Text(
                             text = "100% Offline • No Watermark",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricCyan
+                            color = MaterialTheme.colorScheme.secondary
                         )
                     }
                 }
@@ -169,22 +180,26 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp)
-                    .height(190.dp),
+                    .heightIn(min = 190.dp),
                 shape = RoundedCornerShape(22.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 190.dp)
+                ) {
                     AsyncImage(
                         model = R.drawable.img_home_hero,
                         contentDescription = "Creative editing studio banner",
                         placeholder = previewPainter,
                         error = previewPainter,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.matchParentSize()
                     )
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .matchParentSize()
                             .background(
                                 Brush.horizontalGradient(
                                     colors = listOf(
@@ -197,7 +212,8 @@ fun HomeScreen(
                     )
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .heightIn(min = 190.dp)
                             .padding(20.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -373,7 +389,7 @@ fun HomeScreen(
                     WorkspaceTile(
                         title = "Meme Formats",
                         subtitle = "Chat • News • Tweet",
-                        icon = Icons.Rounded.Chat,
+                        icon = Icons.AutoMirrored.Rounded.Chat,
                         accent = StudioCoral,
                         onClick = onOpenMemeFormats,
                         modifier = Modifier.weight(1f).testTag("home_meme_formats_tile")
@@ -411,16 +427,21 @@ fun HomeScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
+                val presetScroll = rememberScrollState()
+                val bgFade = MaterialTheme.colorScheme.background
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalScrollFade(presetScroll, bgFade)
+                        .horizontalScroll(presetScroll)
                         .padding(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val hapticView = LocalView.current
                     CanvasPresets.all.forEach { preset ->
                         Surface(
                             onClick = {
+                                StudioHaptics.tick(hapticView)
                                 if (preset.heightPx > preset.widthPx && preset.id != "ig_portrait") {
                                     onCreateVideoMeme(preset)
                                 } else {
@@ -439,7 +460,7 @@ fun HomeScreen(
                                 Text(
                                     text = preset.shortLabel,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = ElectricCyan,
+                                    color = MaterialTheme.colorScheme.secondary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(Modifier.height(2.dp))
@@ -483,7 +504,7 @@ fun HomeScreen(
                         Text(
                             text = "See all",
                             style = MaterialTheme.typography.labelLarge,
-                            color = ElectricCyan,
+                            color = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.clickable { onOpenTemplates() }.padding(8.dp)
                         )
                     }
@@ -523,7 +544,7 @@ fun HomeScreen(
                         Text(
                             text = "Manage",
                             style = MaterialTheme.typography.labelLarge,
-                            color = ElectricCyan,
+                            color = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.clickable { onOpenProjects() }.padding(8.dp)
                         )
                     }
@@ -575,6 +596,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -713,7 +735,7 @@ private fun RecentProjectCard(project: ProjectSummary, onClick: () -> Unit) {
                         ProjectType.IMAGE -> Icons.Rounded.Image
                     }
                     val tint = when (project.type) {
-                        ProjectType.VIDEO -> ElectricCyan
+                        ProjectType.VIDEO -> MaterialTheme.colorScheme.secondary
                         ProjectType.COLLAGE -> StudioCoral
                         ProjectType.IMAGE -> ElectricViolet
                     }

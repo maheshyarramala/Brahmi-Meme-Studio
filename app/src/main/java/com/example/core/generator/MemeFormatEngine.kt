@@ -25,7 +25,23 @@ import kotlin.math.min
 enum class MemeFormatKind(val label: String) {
     CHAT("Fake Chat"),
     NEWS("Breaking News"),
-    POST("Tweet Card")
+    POST("Tweet Card"),
+    QUOTE("Quote Card"),
+    POLL("Poll Card"),
+    SPLIT("Before/After")
+}
+
+enum class FormatAspectRatio(
+    val label: String,
+    val shortLabel: String,
+    val previewW: Int,
+    val previewH: Int,
+    val exportW: Int,
+    val exportH: Int
+) {
+    SQUARE("1:1 Feed", "1:1", 720, 720, 1080, 1080),
+    PORTRAIT("4:5 IG", "4:5", 720, 900, 1080, 1350),
+    STORY("9:16 Story", "9:16", 540, 960, 1080, 1920)
 }
 
 enum class ChatTheme(val label: String) {
@@ -41,12 +57,21 @@ enum class ChatReadStatus(val label: String) {
     READ("Blue")
 }
 
+enum class ChatMessageKind(val label: String) {
+    TEXT("Text"),
+    DATE_DIVIDER("Date"),
+    TYPING("Typing…"),
+    PHOTO("Photo")
+}
+
 data class ChatMessageItem(
     val id: String = newId("msg"),
     val text: String,
     val isOutgoing: Boolean,
     val timeLabel: String = "10:42 PM",
-    val readStatus: ChatReadStatus = ChatReadStatus.READ
+    val readStatus: ChatReadStatus = ChatReadStatus.READ,
+    val kind: ChatMessageKind = ChatMessageKind.TEXT,
+    val imagePath: String? = null
 )
 
 data class FakeChatConfig(
@@ -55,6 +80,7 @@ data class FakeChatConfig(
     val statusText: String = "online",
     val avatarPath: String? = null,
     val messages: List<ChatMessageItem> = listOf(
+        ChatMessageItem(text = "TODAY", isOutgoing = false, timeLabel = "", kind = ChatMessageKind.DATE_DIVIDER),
         ChatMessageItem(text = "రేపు ఆఫీస్‌కి వస్తున్నావా?", isOutgoing = false, timeLabel = "10:40 PM"),
         ChatMessageItem(text = "ఎందుకు రాను... WFH అని మేనేజర్‌కి చెప్పా!", isOutgoing = true, timeLabel = "10:41 PM", readStatus = ChatReadStatus.READ),
         ChatMessageItem(text = "Bro నేను మీ మేనేజర్ నే మాట్లాడుతున్నా!", isOutgoing = false, timeLabel = "10:42 PM")
@@ -98,6 +124,136 @@ data class SocialPostConfig(
     val likesCount: String = "124K"
 )
 
+enum class QuoteTheme(
+    val label: String,
+    val bgTopHex: Int,
+    val bgBottomHex: Int,
+    val accentHex: Int,
+    val textHex: Int,
+    val mutedHex: Int,
+    val borderHex: Int
+) {
+    DARK_GOLD("Dark Gold", 0xFF0E1118L.toInt(), 0xFF1C1726L.toInt(), 0xFFFFD43BL.toInt(), 0xFFFFFFFFL.toInt(), 0xFFB8C0D4L.toInt(), 0x55FFD43BL.toInt()),
+    CREAM_PAPER("Paper", 0xFFFAF3E0L.toInt(), 0xFFF0E4C8L.toInt(), 0xFFC0392BL.toInt(), 0xFF1E1A16L.toInt(), 0xFF6B5E50L.toInt(), 0x551E1A16L.toInt()),
+    CRIMSON_BOLD("Notice Red", 0xFFB71C1CL.toInt(), 0xFF4A0E17L.toInt(), 0xFFFFE066L.toInt(), 0xFFFFFFFFL.toInt(), 0xFFF5CBD0L.toInt(), 0x66FFE066L.toInt()),
+    CYBER_NEON("Cyber", 0xFF090F24L.toInt(), 0xFF1F1147L.toInt(), 0xFF00E5FFL.toInt(), 0xFFFFFFFFL.toInt(), 0xFFA5B4D4L.toInt(), 0x6600E5FFL.toInt())
+}
+
+data class QuoteCardConfig(
+    val theme: QuoteTheme = QuoteTheme.DARK_GOLD,
+    val badgeText: String = "IMPORTANT NOTICE",
+    val quoteText: String = "కష్టం వచ్చినప్పుడు భయపడకు...\nముందు కాఫీ తాగు, తర్వాత చూద్దాం.",
+    val authorText: String = "Senior Philosopher",
+    val footerTag: String = "@your_handle",
+    val showQuoteMark: Boolean = true,
+    val backgroundImagePath: String? = null
+)
+
+enum class PollTheme(
+    val label: String,
+    val bgTopHex: Int,
+    val bgBottomHex: Int,
+    val cardHex: Int,
+    val textHex: Int,
+    val mutedHex: Int,
+    val barAHex: Int,
+    val barBHex: Int,
+    val trackHex: Int,
+    val borderHex: Int
+) {
+    MIDNIGHT(
+        "Midnight",
+        0xFF0E1324L.toInt(), 0xFF1D1038L.toInt(), 0xFF182036L.toInt(),
+        0xFFFFFFFFL.toInt(), 0xFFA4B0C8L.toInt(),
+        0xFF7C4DFFL.toInt(), 0xFF00D2FFL.toInt(), 0xFF28334EL.toInt(), 0x44FFFFFF
+    ),
+    SUNSET(
+        "Sunset",
+        0xFF2B102EL.toInt(), 0xFF6E2030L.toInt(), 0xFF241125L.toInt(),
+        0xFFFFFFFFL.toInt(), 0xFFE5B8C0L.toInt(),
+        0xFFFF6E40L.toInt(), 0xFFFFD54FL.toInt(), 0xFF422139L.toInt(), 0x44FFD54F
+    ),
+    LIGHT_CARD(
+        "Clean Light",
+        0xFFEEF2F8L.toInt(), 0xFFDDE6F2L.toInt(), 0xFFFFFFFFL.toInt(),
+        0xFF111827L.toInt(), 0xFF64748BL.toInt(),
+        0xFF4F46E5L.toInt(), 0xFF0891B2L.toInt(), 0xFFE2E8F0L.toInt(), 0x220F172A
+    )
+}
+
+data class PollCardConfig(
+    val theme: PollTheme = PollTheme.MIDNIGHT,
+    val badgeText: String = "LIVE POLL",
+    val questionText: String = "Best cure for Monday morning blues?",
+    val optionAText: String = "Extra strong chai / coffee",
+    val optionBText: String = "Back to sleep immediately",
+    val optionCText: String = "Pretend Wi-Fi is down",
+    val optionDText: String = "Order biryani first",
+    val optionCount: Int = 2,
+    val optionAPercent: Int = 64,
+    val optionBPercent: Int = 36,
+    val optionCPercent: Int = 0,
+    val optionDPercent: Int = 0,
+    val authorName: String = "",
+    val authorAvatarPath: String? = null,
+    val totalVotesLabel: String = "14.8K votes",
+    val footerTag: String = "@meme_polls"
+) {
+    fun normalizedPercents(): List<Int> {
+        val count = optionCount.coerceIn(2, 4)
+        if (count == 2) {
+            val a = optionAPercent.coerceIn(0, 100)
+            return listOf(a, 100 - a)
+        }
+        val raw = listOf(
+            optionAPercent.coerceAtLeast(0),
+            optionBPercent.coerceAtLeast(0),
+            optionCPercent.coerceAtLeast(0),
+            optionDPercent.coerceAtLeast(0)
+        ).take(count)
+        val sum = raw.sum()
+        if (sum <= 0) {
+            val base = 100 / count
+            return List(count) { idx -> if (idx == 0) 100 - base * (count - 1) else base }
+        }
+        val scaled = raw.map { (it * 100) / sum }.toMutableList()
+        val diff = 100 - scaled.sum()
+        if (diff != 0) scaled[0] = (scaled[0] + diff).coerceIn(0, 100)
+        return scaled
+    }
+}
+
+enum class SplitOrientation(val label: String) {
+    SIDE_BY_SIDE("Side / Side"),
+    TOP_BOTTOM("Top / Bottom")
+}
+
+enum class SplitLabelPlacement(val label: String) {
+    BOTTOM("Bottom"),
+    TOP("Top"),
+    CORNER("Corner")
+}
+
+data class SplitCardConfig(
+    val orientation: SplitOrientation = SplitOrientation.SIDE_BY_SIDE,
+    val headerText: String = "EXPECTATION vs REALITY",
+    val leftLabel: String = "BEFORE",
+    val rightLabel: String = "AFTER",
+    val leftImagePath: String? = null,
+    val rightImagePath: String? = null,
+    val leftZoom: Float = 1f,
+    val leftPanX: Float = 0f,
+    val leftPanY: Float = 0f,
+    val rightZoom: Float = 1f,
+    val rightPanX: Float = 0f,
+    val rightPanY: Float = 0f,
+    val dividerWidthDp: Float = 14f,
+    val dividerColorHex: Int = 0xFF0A0D14L.toInt(),
+    val labelPlacement: SplitLabelPlacement = SplitLabelPlacement.BOTTOM,
+    val accentHex: Int = 0xFFFFD43BL.toInt(),
+    val footerTag: String = "@meme_studio"
+)
+
 /**
  * Pure offline Android Canvas renderer for viral social meme formats:
  * Fake WhatsApp/IG/SMS chats, Breaking News lower-thirds, and Tweet/X post cards.
@@ -107,6 +263,7 @@ class MemeFormatEngine(private val context: Context) {
     fun renderChat(
         config: FakeChatConfig,
         widthPx: Int = 1080,
+        heightPx: Int? = null,
         customFonts: List<AppFont> = emptyList()
     ): Bitmap {
         val w = widthPx.coerceIn(360, 2160)
@@ -154,6 +311,8 @@ class MemeFormatEngine(private val context: Context) {
         val bottomPad = 140f * scale
         val sidePad = 36f * scale
         val maxBubbleTextW = (w * 0.66f).toInt().coerceAtLeast(120)
+        val photoBubbleW = (w * 0.56f)
+        val photoBubbleH = (w * 0.36f)
         val msgPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = bodyFont
             textSize = 38f * scale
@@ -161,16 +320,28 @@ class MemeFormatEngine(private val context: Context) {
 
         // Measure dynamic canvas height
         val measuredLayouts = config.messages.map { msg ->
-            val txt = msg.text.ifBlank { " " }
-            StaticLayout.Builder.obtain(txt, 0, txt.length, msgPaint, maxBubbleTextW)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(6f * scale, 1f)
-                .setIncludePad(true)
-                .build()
+            if (msg.kind == ChatMessageKind.TEXT || msg.kind == ChatMessageKind.PHOTO) {
+                val txt = if (msg.kind == ChatMessageKind.PHOTO) msg.text.trim() else msg.text.ifBlank { " " }
+                if (txt.isNotEmpty()) {
+                    StaticLayout.Builder.obtain(txt, 0, txt.length, msgPaint, maxBubbleTextW)
+                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                        .setLineSpacing(6f * scale, 1f)
+                        .setIncludePad(true)
+                        .build()
+                } else null
+            } else null
         }
-        val bubbleHeights = measuredLayouts.map { it.height + 64f * scale }
+        val bubbleHeights = config.messages.mapIndexed { idx, msg ->
+            when (msg.kind) {
+                ChatMessageKind.DATE_DIVIDER -> 54f * scale
+                ChatMessageKind.TYPING -> 72f * scale
+                ChatMessageKind.PHOTO -> photoBubbleH + (measuredLayouts[idx]?.height ?: 0) + 64f * scale
+                ChatMessageKind.TEXT -> (measuredLayouts[idx]?.height ?: 44) + 64f * scale
+            }
+        }
         val totalMsgsH = bubbleHeights.sum() + (config.messages.size + 1) * 24f * scale
-        val h = max((headerH + totalMsgsH + bottomPad).toInt(), (w * 1.15f).toInt()).coerceAtMost(2400)
+        val naturalH = max((headerH + totalMsgsH + bottomPad).toInt(), (w * 1.10f).toInt()).coerceAtMost(2400)
+        val h = if (heightPx != null) max(naturalH, heightPx.coerceIn(480, 2400)) else naturalH
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -235,45 +406,144 @@ class MemeFormatEngine(private val context: Context) {
             textSize = 22f * scale
         }
         config.messages.forEachIndexed { idx, msg ->
-            val layout = measuredLayouts[idx]
-            val textW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 80f
-            val timeMeta = if (msg.isOutgoing) "${msg.timeLabel}  " else msg.timeLabel
-            val ticksW = if (msg.isOutgoing) 36f * scale else 0f
-            val metaW = timePaint.measureText(timeMeta) + ticksW
-            val bubbleW = max(textW + 52f * scale, metaW + 52f * scale).coerceAtMost(w * 0.78f)
-            val bubbleH = bubbleHeights[idx]
-            val left = if (msg.isOutgoing) w - sidePad - bubbleW else sidePad
-            val right = left + bubbleW
-            val rect = RectF(left, curY, right, curY + bubbleH)
-
-            val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = if (msg.isOutgoing) outBubbleHex else inBubbleHex
-                setShadowLayer(4f * scale, 0f, 2f * scale, 0x22000000)
-            }
-            val radius = 26f * scale
-            canvas.drawRoundRect(rect, radius, radius, bPaint)
-
-            // Draw bubble text
-            msgPaint.color = if (msg.isOutgoing) outFg else inFg
-            canvas.save()
-            canvas.translate(left + 26f * scale, curY + 18f * scale)
-            layout.draw(canvas)
-            canvas.restore()
-
-            // Time + ticks
-            timePaint.color = if (msg.isOutgoing) timeOutHex else timeInHex
-            val metaRight = right - 22f * scale
-            val metaY = rect.bottom - 16f * scale
-            canvas.drawText(msg.timeLabel, metaRight - metaW + (if (msg.isOutgoing) 0f else 0f), metaY, timePaint)
-            if (msg.isOutgoing) {
-                val tickColor = when (msg.readStatus) {
-                    ChatReadStatus.READ -> if (config.theme == ChatTheme.INSTAGRAM_DM || config.theme == ChatTheme.SMS_BLUE) Color.WHITE else 0xFF53BDEB.toInt()
-                    else -> timeOutHex
+            when (msg.kind) {
+                ChatMessageKind.DATE_DIVIDER -> {
+                    val label = msg.text.ifBlank { "TODAY" }.uppercase()
+                    val dpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        typeface = boldFont
+                        textSize = 23f * scale
+                        color = if (config.theme == ChatTheme.WHATSAPP_LIGHT || config.theme == ChatTheme.SMS_BLUE) 0xFF475569L.toInt() else 0xFFB0BCC5L.toInt()
+                        textAlign = Paint.Align.CENTER
+                        letterSpacing = 0.06f
+                    }
+                    val pillW = (dpPaint.measureText(label) + 46f * scale).coerceAtLeast(110f * scale)
+                    val pillH = 44f * scale
+                    val pillRect = RectF(w / 2f - pillW / 2f, curY + 5f * scale, w / 2f + pillW / 2f, curY + 5f * scale + pillH)
+                    val pillBg = if (config.theme == ChatTheme.WHATSAPP_LIGHT || config.theme == ChatTheme.SMS_BLUE) 0xFFE2E8F0L.toInt() else 0xFF182229L.toInt()
+                    canvas.drawRoundRect(pillRect, 14f * scale, 14f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = pillBg })
+                    canvas.drawText(label, pillRect.centerX(), pillRect.centerY() + 8f * scale, dpPaint)
+                    curY += bubbleHeights[idx] + 18f * scale
                 }
-                drawCheckTicks(canvas, metaRight - 22f * scale, metaY - 6f * scale, scale, msg.readStatus != ChatReadStatus.SENT, tickColor)
-            }
+                ChatMessageKind.TYPING -> {
+                    val bubbleW = 148f * scale
+                    val bubbleH = bubbleHeights[idx]
+                    val left = sidePad
+                    val rect = RectF(left, curY, left + bubbleW, curY + bubbleH)
+                    canvas.drawRoundRect(rect, 28f * scale, 28f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = inBubbleHex })
+                    val dotColor = if (config.theme == ChatTheme.WHATSAPP_LIGHT || config.theme == ChatTheme.SMS_BLUE) 0xFF64748BL.toInt() else 0xFF9FB0BCL.toInt()
+                    val cy = rect.centerY()
+                    val alphas = listOf(120, 190, 255)
+                    alphas.forEachIndexed { dIdx, alpha ->
+                        canvas.drawCircle(
+                            rect.left + 44f * scale + dIdx * 30f * scale,
+                            cy + (if (dIdx == 1) -4f * scale else 0f),
+                            9.5f * scale,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dotColor; this.alpha = alpha }
+                        )
+                    }
+                    curY += bubbleH + 22f * scale
+                }
+                ChatMessageKind.PHOTO -> {
+                    val layout = measuredLayouts[idx]
+                    val bubbleW = photoBubbleW + 24f * scale
+                    val bubbleH = bubbleHeights[idx]
+                    val left = if (msg.isOutgoing) w - sidePad - bubbleW else sidePad
+                    val right = left + bubbleW
+                    val rect = RectF(left, curY, right, curY + bubbleH)
+                    val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (msg.isOutgoing) outBubbleHex else inBubbleHex
+                        setShadowLayer(4f * scale, 0f, 2f * scale, 0x22000000)
+                    }
+                    canvas.drawRoundRect(rect, 26f * scale, 26f * scale, bPaint)
 
-            curY += bubbleH + 22f * scale
+                    val imgRect = RectF(left + 12f * scale, curY + 12f * scale, right - 12f * scale, curY + 12f * scale + photoBubbleH)
+                    canvas.save()
+                    val clip = Path().apply { addRoundRect(imgRect, 18f * scale, 18f * scale, Path.Direction.CW) }
+                    canvas.clipPath(clip)
+                    val photo = msg.imagePath?.let { decodeBounded(it, imgRect.width().toInt().coerceAtLeast(100), imgRect.height().toInt().coerceAtLeast(100)) }
+                    if (photo != null) {
+                        try {
+                            drawBitmapCover(canvas, photo, imgRect)
+                        } finally {
+                            photo.recycle()
+                        }
+                    } else {
+                        canvas.drawRect(imgRect, Paint().apply { color = 0xFF283344L.toInt() })
+                        val hint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = 0xAAFFFFFF.toInt()
+                            typeface = boldFont
+                            textSize = 28f * scale
+                            textAlign = Paint.Align.CENTER
+                        }
+                        canvas.drawText("Photo Attachment", imgRect.centerX(), imgRect.centerY() + 10f * scale, hint)
+                    }
+                    canvas.restore()
+
+                    if (layout != null) {
+                        msgPaint.color = if (msg.isOutgoing) outFg else inFg
+                        canvas.save()
+                        canvas.translate(left + 22f * scale, imgRect.bottom + 10f * scale)
+                        layout.draw(canvas)
+                        canvas.restore()
+                    }
+                    timePaint.color = if (msg.isOutgoing) timeOutHex else timeInHex
+                    val timeMeta = if (msg.isOutgoing) "${msg.timeLabel}  " else msg.timeLabel
+                    val ticksW = if (msg.isOutgoing) 36f * scale else 0f
+                    val metaW = timePaint.measureText(timeMeta) + ticksW
+                    val metaRight = right - 22f * scale
+                    val metaY = rect.bottom - 14f * scale
+                    canvas.drawText(msg.timeLabel, metaRight - metaW, metaY, timePaint)
+                    if (msg.isOutgoing) {
+                        val tickColor = when (msg.readStatus) {
+                            ChatReadStatus.READ -> if (config.theme == ChatTheme.INSTAGRAM_DM || config.theme == ChatTheme.SMS_BLUE) Color.WHITE else 0xFF53BDEB.toInt()
+                            else -> timeOutHex
+                        }
+                        drawCheckTicks(canvas, metaRight - 22f * scale, metaY - 6f * scale, scale, msg.readStatus != ChatReadStatus.SENT, tickColor)
+                    }
+                    curY += bubbleH + 22f * scale
+                }
+                ChatMessageKind.TEXT -> {
+                    val layout = measuredLayouts[idx] ?: return@forEachIndexed
+                    val textW = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: 80f
+                    val timeMeta = if (msg.isOutgoing) "${msg.timeLabel}  " else msg.timeLabel
+                    val ticksW = if (msg.isOutgoing) 36f * scale else 0f
+                    val metaW = timePaint.measureText(timeMeta) + ticksW
+                    val bubbleW = max(textW + 52f * scale, metaW + 52f * scale).coerceAtMost(w * 0.78f)
+                    val bubbleH = bubbleHeights[idx]
+                    val left = if (msg.isOutgoing) w - sidePad - bubbleW else sidePad
+                    val right = left + bubbleW
+                    val rect = RectF(left, curY, right, curY + bubbleH)
+
+                    val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (msg.isOutgoing) outBubbleHex else inBubbleHex
+                        setShadowLayer(4f * scale, 0f, 2f * scale, 0x22000000)
+                    }
+                    val radius = 26f * scale
+                    canvas.drawRoundRect(rect, radius, radius, bPaint)
+
+                    // Draw bubble text
+                    msgPaint.color = if (msg.isOutgoing) outFg else inFg
+                    canvas.save()
+                    canvas.translate(left + 26f * scale, curY + 18f * scale)
+                    layout.draw(canvas)
+                    canvas.restore()
+
+                    // Time + ticks
+                    timePaint.color = if (msg.isOutgoing) timeOutHex else timeInHex
+                    val metaRight = right - 22f * scale
+                    val metaY = rect.bottom - 16f * scale
+                    canvas.drawText(msg.timeLabel, metaRight - metaW, metaY, timePaint)
+                    if (msg.isOutgoing) {
+                        val tickColor = when (msg.readStatus) {
+                            ChatReadStatus.READ -> if (config.theme == ChatTheme.INSTAGRAM_DM || config.theme == ChatTheme.SMS_BLUE) Color.WHITE else 0xFF53BDEB.toInt()
+                            else -> timeOutHex
+                        }
+                        drawCheckTicks(canvas, metaRight - 22f * scale, metaY - 6f * scale, scale, msg.readStatus != ChatReadStatus.SENT, tickColor)
+                    }
+
+                    curY += bubbleH + 22f * scale
+                }
+            }
         }
 
         // Bottom input pill mockup
@@ -450,6 +720,7 @@ class MemeFormatEngine(private val context: Context) {
     fun renderSocialPost(
         config: SocialPostConfig,
         widthPx: Int = 1080,
+        heightPx: Int? = null,
         customFonts: List<AppFont> = emptyList()
     ): Bitmap {
         val w = widthPx.coerceIn(360, 2160)
@@ -479,14 +750,26 @@ class MemeFormatEngine(private val context: Context) {
         val headerH = 152f * scale
         val metaH = 82f * scale
         val statsH = 92f * scale
-        val h = max((pad + headerH + bodyLayout.height + 28f * scale + attachedH + metaH + statsH + pad).toInt(), (w * 0.56f).toInt()).coerceAtMost(2200)
+        val cardH = max((pad + headerH + bodyLayout.height + 28f * scale + attachedH + metaH + statsH + pad).toInt(), (w * 0.56f).toInt()).coerceAtMost(2200)
+        val h = if (heightPx != null) max(cardH, heightPx.coerceIn(480, 2400)) else cardH
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        canvas.drawColor(config.theme.bgHex)
+        val backdropColor = when (config.theme) {
+            PostTheme.LIGHT -> 0xFFE5EAF2L.toInt()
+            PostTheme.DIM -> 0xFF0C1219L.toInt()
+            PostTheme.DARK -> 0xFF05070BL.toInt()
+        }
+        canvas.drawColor(if (h > cardH) backdropColor else config.theme.bgHex)
+        val offsetY = if (h > cardH) ((h - cardH) / 2f) else 0f
+        if (offsetY > 0f) {
+            canvas.save()
+            canvas.translate(0f, offsetY)
+            canvas.drawRect(0f, 0f, w.toFloat(), cardH.toFloat(), Paint().apply { color = config.theme.bgHex })
+        }
 
         // Subtle outer card border
-        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply {
+        canvas.drawRect(0f, 0f, w.toFloat(), cardH.toFloat(), Paint().apply {
             style = Paint.Style.STROKE
             strokeWidth = 4f * scale
             color = config.theme.borderHex
@@ -601,6 +884,7 @@ class MemeFormatEngine(private val context: Context) {
             sx += lblPaint.measureText(lbl) + 46f * scale
         }
 
+        if (offsetY > 0f) canvas.restore()
         return bmp
     }
 
@@ -635,6 +919,685 @@ class MemeFormatEngine(private val context: Context) {
             val y = cy - (initPaint.descent() + initPaint.ascent()) / 2f
             canvas.drawText(initial.ifBlank { "M" }, cx, y, initPaint)
         }
+    }
+
+    fun renderQuoteCard(
+        config: QuoteCardConfig,
+        widthPx: Int = 1080,
+        heightPx: Int = 1080,
+        customFonts: List<AppFont> = emptyList()
+    ): Bitmap {
+        val w = widthPx.coerceIn(360, 2160)
+        val h = heightPx.coerceIn(360, 2160)
+        val scale = w / 1080f
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val theme = config.theme
+
+        // 1. Background gradient or cover-cropped photo with contrast scrim
+        val bgGrad = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(0f, 0f, w.toFloat(), h.toFloat(), theme.bgTopHex, theme.bgBottomHex, Shader.TileMode.CLAMP)
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgGrad)
+
+        config.backgroundImagePath?.takeIf { it.isNotBlank() }?.let { path ->
+            val bgBmp = decodeBounded(path, w, h)
+            if (bgBmp != null) {
+                val srcAspect = bgBmp.width.toFloat() / bgBmp.height.coerceAtLeast(1)
+                val dstAspect = w.toFloat() / h.coerceAtLeast(1)
+                val srcRect = if (srcAspect > dstAspect) {
+                    val cropW = (bgBmp.height * dstAspect).toInt().coerceAtLeast(1)
+                    val left = (bgBmp.width - cropW) / 2
+                    Rect(left, 0, left + cropW, bgBmp.height)
+                } else {
+                    val cropH = (bgBmp.width / dstAspect).toInt().coerceAtLeast(1)
+                    val top = (bgBmp.height - cropH) / 2
+                    Rect(0, top, bgBmp.width, top + cropH)
+                }
+                canvas.drawBitmap(bgBmp, srcRect, RectF(0f, 0f, w.toFloat(), h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+                bgBmp.recycle()
+                val scrimColor = if (theme == QuoteTheme.CREAM_PAPER) 0xD8FAF3E0L.toInt() else 0xC4090C14L.toInt()
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { color = scrimColor })
+            }
+        }
+
+        // 2. Crisp editorial border frame + corner accent ticks
+        val inset = 56f * scale
+        val frameRect = RectF(inset, inset, w - inset, h - inset)
+        canvas.drawRoundRect(
+            frameRect,
+            24f * scale,
+            24f * scale,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 3f * scale
+                color = theme.borderHex
+            }
+        )
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = theme.accentHex
+            style = Paint.Style.STROKE
+            strokeWidth = 7f * scale
+            strokeCap = Paint.Cap.ROUND
+        }
+        val tick = 44f * scale
+        // Top-left & bottom-right corner brackets
+        canvas.drawLine(inset + 24f * scale, inset, inset + 24f * scale + tick, inset, accentPaint)
+        canvas.drawLine(w - inset - 24f * scale - tick, h - inset, w - inset - 24f * scale, h - inset, accentPaint)
+
+        val boldFont = FontCatalog.resolveTypeface(
+            context, "noto_sans_telugu", config.quoteText + config.badgeText + config.authorText, customFonts, bold = true, italic = false
+        )
+        val bodyFont = FontCatalog.resolveTypeface(
+            context, "noto_sans_telugu", config.quoteText, customFonts, bold = true, italic = false
+        )
+
+        // 3. Top pill badge
+        val badgeLabel = config.badgeText.trim()
+        if (badgeLabel.isNotBlank()) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.bgTopHex
+                typeface = boldFont
+                textSize = 28f * scale
+                letterSpacing = 0.08f
+                textAlign = Paint.Align.CENTER
+            }
+            val bw = (bp.measureText(badgeLabel) + 64f * scale).coerceAtMost(w * 0.78f)
+            val bh = 62f * scale
+            val by = inset + 72f * scale
+            val badgeRect = RectF((w - bw) / 2f, by, (w + bw) / 2f, by + bh)
+            canvas.drawRoundRect(badgeRect, bh / 2f, bh / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.accentHex })
+            val textColor = if (theme == QuoteTheme.CRIMSON_BOLD || theme == QuoteTheme.DARK_GOLD || theme == QuoteTheme.CYBER_NEON) {
+                0xFF111520L.toInt()
+            } else {
+                Color.WHITE
+            }
+            bp.color = textColor
+            val baseline = badgeRect.centerY() - (bp.descent() + bp.ascent()) / 2f
+            canvas.drawText(badgeLabel, w / 2f, baseline, bp)
+        }
+
+        // 4. Giant decorative opening quote mark
+        if (config.showQuoteMark) {
+            val qp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(66, Color.red(theme.accentHex), Color.green(theme.accentHex), Color.blue(theme.accentHex))
+                textSize = 240f * scale
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("“", w / 2f, h * 0.34f, qp)
+        }
+
+        // 5. Auto-sized centered quote body
+        val safeQuote = config.quoteText.trim().ifBlank { "Write your quote here" }
+        val textW = (w - 190f * scale).toInt().coerceAtLeast(160)
+        val quoteSize = when {
+            safeQuote.length > 140 -> 44f
+            safeQuote.length > 90 -> 52f
+            safeQuote.length > 50 -> 60f
+            else -> 70f
+        } * scale
+        val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = theme.textHex
+            typeface = bodyFont
+            textSize = quoteSize
+        }
+        val layout = StaticLayout.Builder.obtain(safeQuote, 0, safeQuote.length, tp, textW)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(12f * scale, 1.15f)
+            .setIncludePad(false)
+            .build()
+        val bodyCenterY = h * 0.50f
+        canvas.save()
+        canvas.translate((w - layout.width) / 2f, bodyCenterY - layout.height / 2f)
+        layout.draw(canvas)
+        canvas.restore()
+
+        // 6. Divider rule + Author line
+        val dividerY = (bodyCenterY + layout.height / 2f + 56f * scale).coerceAtMost(h * 0.80f)
+        canvas.drawLine(
+            w * 0.38f, dividerY, w * 0.62f, dividerY,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.accentHex
+                strokeWidth = 5f * scale
+                strokeCap = Paint.Cap.ROUND
+            }
+        )
+        val author = config.authorText.trim()
+        if (author.isNotBlank()) {
+            val ap = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.accentHex
+                typeface = boldFont
+                textSize = 36f * scale
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("— $author", w / 2f, dividerY + 62f * scale, ap)
+        }
+
+        // 7. Subtle footer creator handle
+        val footer = config.footerTag.trim()
+        if (footer.isNotBlank()) {
+            val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.mutedHex
+                typeface = FontCatalog.resolveTypeface(context, "oswald", footer, customFonts, bold = false, italic = false)
+                textSize = 28f * scale
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(footer, w / 2f, h - inset - 44f * scale, fp)
+        }
+        return bmp
+    }
+
+    fun renderPollCard(
+        config: PollCardConfig,
+        widthPx: Int = 1080,
+        heightPx: Int = 1080,
+        customFonts: List<AppFont> = emptyList()
+    ): Bitmap {
+        val w = widthPx.coerceAtLeast(480)
+        val h = heightPx.coerceAtLeast(480)
+        val scale = w / 1080f
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val theme = config.theme
+
+        // 1. Gradient backdrop
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, w.toFloat(), h.toFloat(),
+                theme.bgTopHex, theme.bgBottomHex, Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+        // Subtle ambient accent orbs
+        canvas.drawCircle(
+            w * 0.14f, h * 0.16f, 240f * scale,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.barAHex; alpha = 34 }
+        )
+        canvas.drawCircle(
+            w * 0.88f, h * 0.84f, 280f * scale,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.barBHex; alpha = 28 }
+        )
+
+        // 2. Elevated central poll card
+        val outerPad = 68f * scale
+        val cardRect = RectF(outerPad, h * 0.11f, w - outerPad, h * 0.89f)
+        val cardRadius = 46f * scale
+        canvas.drawRoundRect(
+            cardRect, cardRadius, cardRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.cardHex }
+        )
+        canvas.drawRoundRect(
+            cardRect, cardRadius, cardRadius,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.borderHex
+                style = Paint.Style.STROKE
+                strokeWidth = 3f * scale
+            }
+        )
+
+        val innerX = cardRect.left + 64f * scale
+        val innerW = cardRect.width() - 128f * scale
+        val boldFont = FontCatalog.resolveTypeface(context, "noto_sans_telugu", config.questionText, customFonts, bold = true, italic = false)
+
+        // 3. Top profile header (avatar + author name) or badge pill
+        var curY = cardRect.top + 56f * scale
+        val hasAuthor = config.authorName.isNotBlank() || config.authorAvatarPath != null
+        if (hasAuthor) {
+            val avR = 32f * scale
+            drawCircularAvatar(
+                canvas,
+                config.authorAvatarPath,
+                innerX + avR,
+                curY + avR,
+                avR,
+                config.authorName.ifBlank { "P" }.take(1).uppercase(),
+                theme.barAHex
+            )
+            val aPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.textHex
+                typeface = boldFont
+                textSize = 31f * scale
+            }
+            canvas.drawText(config.authorName.ifBlank { "Poll Creator" }.take(24), innerX + avR * 2f + 18f * scale, curY + avR + 4f * scale, aPaint)
+            if (config.footerTag.isNotBlank()) {
+                canvas.drawText(
+                    config.footerTag.take(22),
+                    innerX + avR * 2f + 18f * scale,
+                    curY + avR + 30f * scale,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = theme.mutedHex
+                        typeface = boldFont
+                        textSize = 22f * scale
+                    }
+                )
+            }
+            curY += avR * 2f + 26f * scale
+        }
+
+        val badge = config.badgeText.trim().uppercase()
+        if (badge.isNotBlank()) {
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = theme.barBHex
+                typeface = FontCatalog.resolveTypeface(context, "oswald", badge, customFonts, bold = true, italic = false)
+                textSize = 26f * scale
+                letterSpacing = 0.08f
+                textAlign = Paint.Align.CENTER
+            }
+            val bw = bp.measureText(badge) + 50f * scale
+            val bh = 48f * scale
+            val bRect = RectF(cardRect.centerX() - bw / 2f, curY, cardRect.centerX() + bw / 2f, curY + bh)
+            canvas.drawRoundRect(
+                bRect, bh / 2f, bh / 2f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.barBHex; alpha = 36 }
+            )
+            canvas.drawRoundRect(
+                bRect, bh / 2f, bh / 2f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = theme.barBHex
+                    alpha = 180
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.5f * scale
+                }
+            )
+            canvas.drawText(badge, bRect.centerX(), bRect.centerY() + 9f * scale, bp)
+            curY += bh + 38f * scale
+        }
+
+        // 4. Question text
+        val qText = config.questionText.ifBlank { "Cast your vote!" }
+        val qSize = when {
+            qText.length > 90 -> 40f
+            qText.length > 52 -> 48f
+            else -> 58f
+        } * scale
+        val qPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = theme.textHex
+            typeface = boldFont
+            textSize = qSize
+        }
+        val qLayout = StaticLayout.Builder.obtain(qText, 0, qText.length, qPaint, innerW.toInt().coerceAtLeast(100))
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(8f * scale, 1.12f)
+            .setIncludePad(false)
+            .build()
+        canvas.save()
+        canvas.translate(innerX, curY)
+        qLayout.draw(canvas)
+        canvas.restore()
+        curY += qLayout.height + 42f * scale
+
+        // 5. Option A..D vote bars with winner crown badge
+        val activeCount = config.optionCount.coerceIn(2, 4)
+        val percents = config.normalizedPercents()
+        val labels = listOf(config.optionAText, config.optionBText, config.optionCText, config.optionDText).take(activeCount)
+        val palette = listOf(theme.barAHex, theme.barBHex, 0xFF00C896L.toInt(), 0xFFFF6E6EL.toInt())
+        val winnerPct = percents.maxOrNull() ?: 0
+        val winnerIdx = percents.indexOfFirst { it == winnerPct }
+
+        val barH = when (activeCount) {
+            4 -> 84f * scale
+            3 -> 102f * scale
+            else -> 124f * scale
+        }
+        val barGap = if (activeCount >= 4) 18f * scale else 26f * scale
+        val barsTotalH = barH * activeCount + barGap * (activeCount - 1)
+        val maxBarsTop = cardRect.bottom - 110f * scale - barsTotalH
+        curY = min(curY, maxBarsTop).coerceAtLeast(cardRect.top + 140f * scale)
+
+        fun drawCrownBadge(cx: Float, cy: Float, r: Float) {
+            canvas.drawCircle(cx, cy, r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFD43BL.toInt() })
+            val cp = Path().apply {
+                moveTo(cx - r * 0.48f, cy + r * 0.30f)
+                lineTo(cx - r * 0.56f, cy - r * 0.22f)
+                lineTo(cx - r * 0.18f, cy + r * 0.04f)
+                lineTo(cx, cy - r * 0.42f)
+                lineTo(cx + r * 0.18f, cy + r * 0.04f)
+                lineTo(cx + r * 0.56f, cy - r * 0.22f)
+                lineTo(cx + r * 0.48f, cy + r * 0.30f)
+                close()
+            }
+            canvas.drawPath(cp, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1A1400L.toInt() })
+        }
+
+        fun drawPollBar(top: Float, label: String, pct: Int, fillHex: Int, isWinner: Boolean) {
+            val rect = RectF(innerX, top, innerX + innerW, top + barH)
+            val rad = (barH * 0.24f).coerceAtMost(28f * scale)
+            canvas.drawRoundRect(
+                rect, rad, rad,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = theme.trackHex }
+            )
+            // Filled progress clipped inside rounded bar
+            canvas.save()
+            val clipPath = Path().apply { addRoundRect(rect, rad, rad, Path.Direction.CW) }
+            canvas.clipPath(clipPath)
+            val fillW = (innerW * (pct / 100f)).coerceAtLeast(if (pct > 0) 20f * scale else 0f)
+            if (fillW > 0f) {
+                canvas.drawRect(rect.left, rect.top, rect.left + fillW, rect.bottom, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = fillHex
+                    alpha = if (isWinner) 225 else 150
+                })
+            }
+            canvas.restore()
+
+            if (isWinner) {
+                canvas.drawRoundRect(
+                    rect, rad, rad,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xFFFFD43BL.toInt()
+                        style = Paint.Style.STROKE
+                        strokeWidth = 3.5f * scale
+                    }
+                )
+            }
+
+            val pctText = "$pct%"
+            val pctPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (theme == PollTheme.LIGHT_CARD && pct < 80) theme.textHex else Color.WHITE
+                typeface = boldFont
+                textSize = (if (activeCount >= 4) 34f else 42f) * scale
+                textAlign = Paint.Align.RIGHT
+            }
+            canvas.drawText(pctText, rect.right - 28f * scale, rect.centerY() + (if (activeCount >= 4) 11f else 14f) * scale, pctPaint)
+
+            if (isWinner) {
+                val badgeR = (if (activeCount >= 4) 16f else 20f) * scale
+                drawCrownBadge(rect.right - pctPaint.measureText(pctText) - 56f * scale, rect.centerY(), badgeR)
+            }
+
+            val availLabelW = (innerW - (if (isWinner) 235f else 175f) * scale).toInt().coerceAtLeast(80)
+            val safeLabel = label.ifBlank { "Option" }
+            val lp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (theme == PollTheme.LIGHT_CARD && pct < 35) theme.textHex else Color.WHITE
+                typeface = FontCatalog.resolveTypeface(context, "noto_sans_telugu", safeLabel, customFonts, bold = true, italic = false)
+                textSize = when {
+                    activeCount >= 4 -> 28f
+                    safeLabel.length > 26 -> 30f
+                    else -> 35f
+                } * scale
+            }
+            val lLayout = StaticLayout.Builder.obtain(safeLabel, 0, safeLabel.length, lp, availLabelW)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(if (activeCount >= 4) 1 else 2)
+                .setIncludePad(false)
+                .build()
+            canvas.save()
+            canvas.translate(rect.left + 28f * scale, rect.centerY() - lLayout.height / 2f)
+            lLayout.draw(canvas)
+            canvas.restore()
+        }
+
+        labels.forEachIndexed { idx, label ->
+            drawPollBar(
+                top = curY + idx * (barH + barGap),
+                label = label,
+                pct = percents[idx],
+                fillHex = palette[idx],
+                isWinner = idx == winnerIdx
+            )
+        }
+
+        // 6. Footer meta row
+        val footY = cardRect.bottom - 52f * scale
+        val votes = config.totalVotesLabel.trim()
+        if (votes.isNotBlank()) {
+            canvas.drawText(
+                votes,
+                innerX,
+                footY,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = theme.mutedHex
+                    typeface = boldFont
+                    textSize = 30f * scale
+                }
+            )
+        }
+        val footer = config.footerTag.trim()
+        if (footer.isNotBlank()) {
+            canvas.drawText(
+                footer,
+                innerX + innerW,
+                footY,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = theme.mutedHex
+                    typeface = FontCatalog.resolveTypeface(context, "oswald", footer, customFonts, bold = false, italic = false)
+                    textSize = 30f * scale
+                    textAlign = Paint.Align.RIGHT
+                }
+            )
+        }
+        return bmp
+    }
+
+    fun renderSplitCard(
+        config: SplitCardConfig,
+        widthPx: Int = 1080,
+        heightPx: Int = 1080,
+        customFonts: List<AppFont> = emptyList()
+    ): Bitmap {
+        val w = widthPx.coerceAtLeast(480)
+        val h = heightPx.coerceAtLeast(480)
+        val scale = w / 1080f
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        canvas.drawColor(config.dividerColorHex)
+
+        val headerText = config.headerText.trim()
+        val hasHeader = headerText.isNotBlank()
+        val footerText = config.footerTag.trim()
+        val hasFooter = footerText.isNotBlank()
+
+        val headerH = if (hasHeader) 128f * scale else 24f * scale
+        val footerH = if (hasFooter) 72f * scale else 24f * scale
+        val sidePad = 24f * scale
+        val gap = config.dividerWidthDp.coerceIn(0f, 44f) * scale
+
+        val contentTop = headerH
+        val contentBottom = h - footerH
+        val contentLeft = sidePad
+        val contentRight = w - sidePad
+
+        val rectA: RectF
+        val rectB: RectF
+        if (config.orientation == SplitOrientation.SIDE_BY_SIDE) {
+            val midX = (contentLeft + contentRight) / 2f
+            rectA = RectF(contentLeft, contentTop, midX - gap / 2f, contentBottom)
+            rectB = RectF(midX + gap / 2f, contentTop, contentRight, contentBottom)
+        } else {
+            val midY = (contentTop + contentBottom) / 2f
+            rectA = RectF(contentLeft, contentTop, contentRight, midY - gap / 2f)
+            rectB = RectF(contentLeft, midY + gap / 2f, contentRight, contentBottom)
+        }
+
+        // Top header bar
+        val headerFg = if (Color.luminance(config.dividerColorHex) > 0.5f) 0xFF0A0D14L.toInt() else Color.WHITE
+        if (hasHeader) {
+            val hp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = headerFg
+                typeface = FontCatalog.resolveTypeface(context, "oswald", headerText, customFonts, bold = true, italic = false)
+                textSize = if (headerText.length > 26) 44f * scale else 56f * scale
+                textAlign = Paint.Align.CENTER
+                letterSpacing = 0.04f
+            }
+            canvas.drawText(headerText, w / 2f, headerH * 0.68f, hp)
+        }
+
+        fun drawPanel(
+            rect: RectF,
+            path: String?,
+            label: String,
+            zoom: Float,
+            panX: Float,
+            panY: Float,
+            isFirst: Boolean,
+            placeholderTop: Int,
+            placeholderBottom: Int,
+            badgeColor: Int
+        ) {
+            val radius = 26f * scale
+            canvas.save()
+            val clip = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
+            canvas.clipPath(clip)
+
+            val photo = path?.let { decodeBounded(it, rect.width().toInt().coerceAtLeast(100), rect.height().toInt().coerceAtLeast(100)) }
+            if (photo != null) {
+                try {
+                    drawBitmapCover(canvas, photo, rect, zoom = zoom, panX = panX, panY = panY)
+                } finally {
+                    photo.recycle()
+                }
+            } else {
+                canvas.drawRect(
+                    rect,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            rect.left, rect.top, rect.right, rect.bottom,
+                            placeholderTop, placeholderBottom, Shader.TileMode.CLAMP
+                        )
+                    }
+                )
+                val hintP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xAAFFFFFF.toInt()
+                    typeface = FontCatalog.resolveTypeface(context, "noto_sans_telugu", "Photo", customFonts, bold = false, italic = false)
+                    textSize = 34f * scale
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText("Add Photo", rect.centerX(), rect.centerY() + 12f * scale, hintP)
+            }
+
+            // Readability scrim matching label placement
+            val scrimH = 112f * scale
+            if (config.labelPlacement == SplitLabelPlacement.TOP) {
+                canvas.drawRect(
+                    rect.left, rect.top, rect.right, rect.top + scrimH,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f, rect.top, 0f, rect.top + scrimH,
+                            0xBB000000.toInt(), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                        )
+                    }
+                )
+            } else {
+                canvas.drawRect(
+                    rect.left, rect.bottom - scrimH, rect.right, rect.bottom,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f, rect.bottom - scrimH, 0f, rect.bottom,
+                            Color.TRANSPARENT, 0xCC000000.toInt(), Shader.TileMode.CLAMP
+                        )
+                    }
+                )
+            }
+            canvas.restore()
+
+            // Crisp border
+            canvas.drawRoundRect(
+                rect, radius, radius,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x33FFFFFF
+                    style = Paint.Style.STROKE
+                    strokeWidth = 2.5f * scale
+                }
+            )
+
+            // Label pill
+            val cleanLabel = label.trim().uppercase()
+            if (cleanLabel.isNotBlank()) {
+                val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0xFF0A0D14L.toInt()
+                    typeface = FontCatalog.resolveTypeface(context, "oswald", cleanLabel, customFonts, bold = true, italic = false)
+                    textSize = 34f * scale
+                    textAlign = Paint.Align.CENTER
+                    letterSpacing = 0.05f
+                }
+                val lw = (lp.measureText(cleanLabel) + 46f * scale).coerceAtMost(rect.width() - 32f * scale)
+                val lh = 56f * scale
+                val padEdge = 22f * scale
+                val lRect = when (config.labelPlacement) {
+                    SplitLabelPlacement.TOP -> RectF(rect.centerX() - lw / 2f, rect.top + padEdge, rect.centerX() + lw / 2f, rect.top + padEdge + lh)
+                    SplitLabelPlacement.CORNER -> if (isFirst) {
+                        RectF(rect.left + padEdge, rect.top + padEdge, rect.left + padEdge + lw, rect.top + padEdge + lh)
+                    } else {
+                        RectF(rect.right - padEdge - lw, rect.top + padEdge, rect.right - padEdge, rect.top + padEdge + lh)
+                    }
+                    SplitLabelPlacement.BOTTOM -> RectF(rect.centerX() - lw / 2f, rect.bottom - lh - padEdge, rect.centerX() + lw / 2f, rect.bottom - padEdge)
+                }
+                canvas.drawRoundRect(lRect, 14f * scale, 14f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = badgeColor })
+                canvas.drawText(cleanLabel, lRect.centerX(), lRect.centerY() + 12f * scale, lp)
+            }
+        }
+
+        drawPanel(rectA, config.leftImagePath, config.leftLabel, config.leftZoom, config.leftPanX, config.leftPanY, true, 0xFF1F2A48L.toInt(), 0xFF121829L.toInt(), config.accentHex)
+        drawPanel(rectB, config.rightImagePath, config.rightLabel, config.rightZoom, config.rightPanX, config.rightPanY, false, 0xFF3A1A3DL.toInt(), 0xFF1A1026L.toInt(), 0xFF00E5FFL.toInt())
+
+        // Centered VS badge on the divider
+        val cx = (contentLeft + contentRight) / 2f
+        val cy = (contentTop + contentBottom) / 2f
+        val vsRadius = 46f * scale
+        canvas.drawCircle(cx, cy, vsRadius + 6f * scale, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = config.dividerColorHex })
+        canvas.drawCircle(cx, cy, vsRadius, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = config.accentHex })
+        canvas.drawText(
+            "VS",
+            cx,
+            cy + 14f * scale,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0A0D14L.toInt()
+                typeface = FontCatalog.resolveTypeface(context, "oswald", "VS", customFonts, bold = true, italic = false)
+                textSize = 40f * scale
+                textAlign = Paint.Align.CENTER
+            }
+        )
+
+        if (hasFooter) {
+            canvas.drawText(
+                footerText,
+                w / 2f,
+                h - 26f * scale,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (Color.luminance(config.dividerColorHex) > 0.5f) 0xFF475569L.toInt() else 0xFF8C97B2L.toInt()
+                    typeface = FontCatalog.resolveTypeface(context, "oswald", footerText, customFonts, bold = false, italic = false)
+                    textSize = 26f * scale
+                    textAlign = Paint.Align.CENTER
+                }
+            )
+        }
+        return bmp
+    }
+
+    private fun drawBitmapCover(
+        canvas: Canvas,
+        bmp: Bitmap,
+        dst: RectF,
+        zoom: Float = 1f,
+        panX: Float = 0f,
+        panY: Float = 0f
+    ) {
+        val bw = bmp.width.toFloat().coerceAtLeast(1f)
+        val bh = bmp.height.toFloat().coerceAtLeast(1f)
+        val z = zoom.coerceIn(1f, 4f)
+        val dstAspect = dst.width() / dst.height().coerceAtLeast(1f)
+        val bmpAspect = bw / bh
+        val baseCropW: Float
+        val baseCropH: Float
+        if (bmpAspect > dstAspect) {
+            baseCropH = bh
+            baseCropW = bh * dstAspect
+        } else {
+            baseCropW = bw
+            baseCropH = bw / dstAspect
+        }
+        val cropW = (baseCropW / z).coerceIn(1f, bw)
+        val cropH = (baseCropH / z).coerceIn(1f, bh)
+        val maxShiftX = (bw - cropW) / 2f
+        val maxShiftY = (bh - cropH) / 2f
+        val cx = bw / 2f - panX.coerceIn(-1f, 1f) * maxShiftX
+        val cy = bh / 2f - panY.coerceIn(-1f, 1f) * maxShiftY
+        val left = (cx - cropW / 2f).coerceIn(0f, bw - cropW).toInt()
+        val top = (cy - cropH / 2f).coerceIn(0f, bh - cropH).toInt()
+        val src = Rect(left, top, (left + cropW).toInt().coerceAtMost(bmp.width), (top + cropH).toInt().coerceAtMost(bmp.height))
+        canvas.drawBitmap(bmp, src, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
     }
 
     private fun drawCheckTicks(canvas: Canvas, rightX: Float, baseY: Float, scale: Float, doubleTick: Boolean, color: Int) {

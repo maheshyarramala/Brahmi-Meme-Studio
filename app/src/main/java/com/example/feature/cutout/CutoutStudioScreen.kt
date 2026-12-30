@@ -4,6 +4,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,14 +67,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.components.EditorPanelResizeHandle
+import com.example.ui.components.VerticalBottomScrollFade
+import com.example.ui.components.horizontalScrollFade
+import com.example.ui.components.rememberPersistedPanelState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +101,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.ResettableSliderRow
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.StudioStatusPill
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -128,6 +146,7 @@ fun CutoutStudioScreen(
     BackHandler { onBack() }
 
     val scope = rememberCoroutineScope()
+    val hapticView = LocalView.current
     var originalBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var workingBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val undoHistory = remember { mutableStateListOf<android.graphics.Bitmap>() }
@@ -136,7 +155,10 @@ fun CutoutStudioScreen(
     var activeTool by remember { mutableStateOf(CutoutTool.LASSO) }
     var showLibraryTab by remember { mutableStateOf(false) }
     var brushRadius by remember { mutableFloatStateOf(0.045f) }
+    var brushHardness by remember { mutableFloatStateOf(0.75f) }
     var featherPx by remember { mutableFloatStateOf(2f) }
+    var defringePx by remember { mutableIntStateOf(1) }
+    var backdrop by remember { mutableStateOf(CutoutBackdrop.CHECKER) }
     var invertLasso by remember { mutableStateOf(false) }
     var tolerance by remember { mutableFloatStateOf(0.18f) }
     var isProcessing by remember { mutableStateOf(false) }
@@ -145,6 +167,8 @@ fun CutoutStudioScreen(
     var savedCutouts by remember { mutableStateOf<List<CutoutItem>>(emptyList()) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var cutoutNameInput by remember { mutableStateOf("My Cutout") }
+    var saveOutlineColor by remember { mutableStateOf<Int?>(null) }
+    var saveOutlineWidth by remember { mutableFloatStateOf(12f) }
 
     val livePoints = remember { mutableStateListOf<Pair<Float, Float>>() }
     var activeCursor by remember { mutableStateOf<Offset?>(null) }
@@ -152,6 +176,8 @@ fun CutoutStudioScreen(
     var viewPanX by remember { mutableFloatStateOf(0f) }
     var viewPanY by remember { mutableFloatStateOf(0f) }
     var isComparingOriginal by remember { mutableStateOf(false) }
+    val currentViewZoom by rememberUpdatedState(viewZoom)
+    val currentBrushHardness by rememberUpdatedState(brushHardness)
 
     fun refreshLibrary() {
         scope.launch {
@@ -219,95 +245,127 @@ fun CutoutStudioScreen(
         }
     }
 
-    Column(
+    val panelState = rememberPersistedPanelState("cutout")
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top Toolbar
+        val totalHeightDp = maxHeight
+        val defaultPanelHeightDp = (totalHeightDp * 0.23f).coerceIn(160.dp, 210.dp)
+        val expandedPanelHeightDp = (totalHeightDp * 0.46f).coerceIn(280.dp, 400.dp)
+        val minPanelHeightDp = 116.dp
+        val maxPanelHeightDp = (totalHeightDp * 0.52f).coerceAtLeast(expandedPanelHeightDp)
+        val basePanelHeightDp = if (panelState.isExpanded) expandedPanelHeightDp else defaultPanelHeightDp
+        val targetPanelHeightDp = (basePanelHeightDp + panelState.heightOffsetDp.dp)
+            .coerceIn(minPanelHeightDp, maxPanelHeightDp)
+        var isDraggingPanel by remember { mutableStateOf(false) }
+        val animatedPanelHeightDp by animateDpAsState(
+            targetValue = targetPanelHeightDp,
+            animationSpec = tween(durationMillis = if (isDraggingPanel) 0 else 200),
+            label = "cutout_panel_height"
+        )
+        val resolvedPanelHeightDp = if (isDraggingPanel) targetPanelHeightDp else animatedPanelHeightDp
+
+        Column(modifier = Modifier.fillMaxSize()) {
+        // Top Toolbar — two-tier layout prevents overflow on narrow phone screens
         Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("cutout_back_btn")) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
-                Text(
-                    text = "Cutout Studio",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                IconButton(
-                    onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier.testTag("cutout_pick_photo_btn")
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Open photo")
-                }
-                IconButton(
-                    onClick = {
-                        if (undoHistory.isNotEmpty()) {
-                            workingBitmap?.let { redoHistory.add(it) }
-                            workingBitmap = undoHistory.removeAt(undoHistory.lastIndex)
-                        }
-                    },
-                    enabled = undoHistory.isNotEmpty(),
-                    modifier = Modifier.testTag("cutout_undo_btn")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                }
-                IconButton(
-                    onClick = {
-                        if (redoHistory.isNotEmpty()) {
-                            workingBitmap?.let { undoHistory.add(it) }
-                            workingBitmap = redoHistory.removeAt(redoHistory.lastIndex)
-                        }
-                    },
-                    enabled = redoHistory.isNotEmpty(),
-                    modifier = Modifier.testTag("cutout_redo_btn")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
-                }
-                IconButton(
-                    onClick = { isComparingOriginal = !isComparingOriginal },
-                    enabled = originalBitmap != null && workingBitmap != null,
-                    modifier = Modifier.testTag("cutout_compare_btn")
-                ) {
-                    Icon(
-                        Icons.Rounded.Compare,
-                        contentDescription = "Compare original",
-                        tint = if (isComparingOriginal) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("cutout_back_btn")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                    Text(
+                        text = "Cutout Studio",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
                     )
+                    Button(
+                        onClick = { showSaveDialog = true },
+                        enabled = workingBitmap != null && !isProcessing,
+                        colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF06161F)),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(end = 6.dp).testTag("cutout_save_btn")
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Save", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                    }
                 }
-                IconButton(
-                    onClick = {
-                        originalBitmap?.let { orig ->
-                            pushWorkingBitmap(orig.copy(android.graphics.Bitmap.Config.ARGB_8888, true))
-                            viewZoom = 1f; viewPanX = 0f; viewPanY = 0f
-                            statusMessage = "Reset to original"
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        IconButton(
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            modifier = Modifier.testTag("cutout_pick_photo_btn")
+                        ) {
+                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Open photo")
                         }
-                    },
-                    enabled = originalBitmap != null && undoHistory.isNotEmpty()
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Reset cutout")
-                }
-                Button(
-                    onClick = { showSaveDialog = true },
-                    enabled = workingBitmap != null && !isProcessing,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color(0xFF06161F)),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier.padding(end = 6.dp).testTag("cutout_save_btn")
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Save", style = MaterialTheme.typography.labelLarge)
+                        IconButton(
+                            onClick = {
+                                if (undoHistory.isNotEmpty()) {
+                                    StudioHaptics.tick(hapticView)
+                                    workingBitmap?.let { redoHistory.add(it) }
+                                    workingBitmap = undoHistory.removeAt(undoHistory.lastIndex)
+                                }
+                            },
+                            enabled = undoHistory.isNotEmpty(),
+                            modifier = Modifier.testTag("cutout_undo_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                        }
+                        IconButton(
+                            onClick = {
+                                if (redoHistory.isNotEmpty()) {
+                                    StudioHaptics.tick(hapticView)
+                                    workingBitmap?.let { undoHistory.add(it) }
+                                    workingBitmap = redoHistory.removeAt(redoHistory.lastIndex)
+                                }
+                            },
+                            enabled = redoHistory.isNotEmpty(),
+                            modifier = Modifier.testTag("cutout_redo_btn")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
+                        }
+                        IconButton(
+                            onClick = { isComparingOriginal = !isComparingOriginal },
+                            enabled = originalBitmap != null && workingBitmap != null,
+                            modifier = Modifier.testTag("cutout_compare_btn")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Compare,
+                                contentDescription = "Compare original",
+                                tint = if (isComparingOriginal) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                originalBitmap?.let { orig ->
+                                    pushWorkingBitmap(orig.copy(android.graphics.Bitmap.Config.ARGB_8888, true))
+                                    viewZoom = 1f; viewPanX = 0f; viewPanY = 0f
+                                    statusMessage = "Reset to original"
+                                }
+                            },
+                            enabled = originalBitmap != null && undoHistory.isNotEmpty()
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Reset cutout")
+                        }
+                    }
                 }
             }
         }
@@ -408,8 +466,9 @@ fun CutoutStudioScreen(
                                 detectDragGestures(
                                     onDragStart = { start ->
                                         livePoints.clear()
+                                        val touchOffsetPx = (36.dp.toPx() / currentViewZoom.coerceAtLeast(1f)).coerceAtLeast(10f)
                                         val offsetPos = if (activeTool == CutoutTool.ERASE_BRUSH || activeTool == CutoutTool.RESTORE_BRUSH) {
-                                            Offset(start.x, (start.y - 36.dp.toPx()).coerceAtLeast(drawRect.top))
+                                            Offset(start.x, (start.y - touchOffsetPx).coerceAtLeast(drawRect.top))
                                         } else start
                                         val nx = ((offsetPos.x - drawRect.left) / drawRect.width).coerceIn(0f, 1f)
                                         val ny = ((offsetPos.y - drawRect.top) / drawRect.height).coerceIn(0f, 1f)
@@ -420,8 +479,9 @@ fun CutoutStudioScreen(
                                         if (change.isConsumed) return@detectDragGestures
                                         change.consume()
                                         val pos = change.position
+                                        val touchOffsetPx = (36.dp.toPx() / currentViewZoom.coerceAtLeast(1f)).coerceAtLeast(10f)
                                         val offsetPos = if (activeTool == CutoutTool.ERASE_BRUSH || activeTool == CutoutTool.RESTORE_BRUSH) {
-                                            Offset(pos.x, (pos.y - 36.dp.toPx()).coerceAtLeast(drawRect.top))
+                                            Offset(pos.x, (pos.y - touchOffsetPx).coerceAtLeast(drawRect.top))
                                         } else pos
                                         val nx = ((offsetPos.x - drawRect.left) / drawRect.width).coerceIn(0f, 1f)
                                         val ny = ((offsetPos.y - drawRect.top) / drawRect.height).coerceIn(0f, 1f)
@@ -450,7 +510,8 @@ fun CutoutStudioScreen(
                                                         normalizedPoints = pts,
                                                         radiusFraction = brushRadius,
                                                         restore = false,
-                                                        featherPx = featherPx
+                                                        featherPx = featherPx,
+                                                        brushHardness = currentBrushHardness
                                                     )
                                                     CutoutTool.RESTORE_BRUSH -> CutoutEngine.applyBrushStroke(
                                                         working = bmp,
@@ -458,7 +519,8 @@ fun CutoutStudioScreen(
                                                         normalizedPoints = pts,
                                                         radiusFraction = brushRadius,
                                                         restore = true,
-                                                        featherPx = featherPx
+                                                        featherPx = featherPx,
+                                                        brushHardness = currentBrushHardness
                                                     )
                                                     else -> bmp
                                                 }
@@ -475,11 +537,16 @@ fun CutoutStudioScreen(
                             }
                         }
                 ) {
-                    val displayBmp = if (isComparingOriginal && originalBitmap != null) originalBitmap!! else bmp
+                    val displayBmp = if (isComparingOriginal) (originalBitmap ?: bmp) else bmp
                     val imgBmp = remember(displayBmp) { displayBmp.asImageBitmap() }
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        // Transparency checkerboard drawn precisely beneath the fitted image rect
-                        drawCheckerboard(drawRect, cellPx = 16.dp.toPx())
+                        // Preview backdrop drawn precisely beneath the fitted image rect
+                        when (backdrop) {
+                            CutoutBackdrop.CHECKER -> drawCheckerboard(drawRect, cellPx = 16.dp.toPx() / viewZoom.coerceAtLeast(1f))
+                            CutoutBackdrop.BLACK -> drawRect(color = Color.Black, topLeft = drawRect.topLeft, size = drawRect.size)
+                            CutoutBackdrop.WHITE -> drawRect(color = Color.White, topLeft = drawRect.topLeft, size = drawRect.size)
+                            CutoutBackdrop.GREEN -> drawRect(color = Color(0xFF00E676), topLeft = drawRect.topLeft, size = drawRect.size)
+                        }
                         drawImage(
                             image = imgBmp,
                             dstOffset = IntOffset(drawRect.left.roundToInt(), drawRect.top.roundToInt()),
@@ -518,40 +585,110 @@ fun CutoutStudioScreen(
                             }
                         }
 
+                        // Zoom-accurate high-contrast brush ring cursor
                         activeCursor?.let { cursor ->
                             if (activeTool == CutoutTool.ERASE_BRUSH || activeTool == CutoutTool.RESTORE_BRUSH) {
                                 val r = brushRadius * minOf(drawRect.width, drawRect.height)
                                 val ringColor = if (activeTool == CutoutTool.RESTORE_BRUSH) StudioEmerald else StudioCoral
+                                val strokeW = 2.dp.toPx() / viewZoom
+                                drawCircle(
+                                    color = Color.Black.copy(alpha = 0.72f),
+                                    radius = r,
+                                    center = cursor,
+                                    style = Stroke(width = strokeW * 2.1f)
+                                )
                                 drawCircle(
                                     color = ringColor,
                                     radius = r,
                                     center = cursor,
-                                    style = Stroke(width = 2.dp.toPx() / viewZoom)
+                                    style = Stroke(width = strokeW)
                                 )
-                                drawCircle(color = ringColor, radius = 3.dp.toPx() / viewZoom, center = cursor)
+                                // Center precision crosshair
+                                val crossArm = (5.dp.toPx() / viewZoom).coerceAtLeast(1.5f)
+                                drawLine(
+                                    color = ringColor,
+                                    start = Offset(cursor.x - crossArm, cursor.y),
+                                    end = Offset(cursor.x + crossArm, cursor.y),
+                                    strokeWidth = strokeW * 0.75f
+                                )
+                                drawLine(
+                                    color = ringColor,
+                                    start = Offset(cursor.x, cursor.y - crossArm),
+                                    end = Offset(cursor.x, cursor.y + crossArm),
+                                    strokeWidth = strokeW * 0.75f
+                                )
+                                drawCircle(color = ringColor, radius = 2.dp.toPx() / viewZoom, center = cursor)
                             }
                         }
                     }
                 }
-                if (viewZoom > 1.05f || isComparingOriginal) {
+                // Backdrop switcher chips (top-left) so white fringes / halos jump out immediately
+                Surface(
+                    color = Color(0xCC0D111D),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier.align(Alignment.TopStart).padding(4.dp)
+                ) {
                     Row(
-                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        if (isComparingOriginal) {
-                            Surface(color = Color(0xCC0D111D), shape = RoundedCornerShape(50)) {
-                                Text("ORIGINAL", style = MaterialTheme.typography.labelSmall, color = ElectricCyan, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        CutoutBackdrop.entries.forEach { bd ->
+                            val selected = backdrop == bd
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable {
+                                        StudioHaptics.tick(hapticView)
+                                        backdrop = bd
+                                    }
+                                    .testTag("cutout_bg_${bd.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(bd.swatchColor)
+                                        .border(
+                                            width = if (selected) 2.5.dp else 1.dp,
+                                            color = if (selected) ElectricCyan else Color.White.copy(alpha = 0.4f),
+                                            shape = CircleShape
+                                        )
+                                )
                             }
                         }
-                        if (viewZoom > 1.05f) {
-                            Surface(
-                                onClick = { viewZoom = 1f; viewPanX = 0f; viewPanY = 0f },
-                                color = Color(0xCC0D111D),
-                                shape = RoundedCornerShape(50),
-                                border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.6f))
-                            ) {
-                                Text("${"%.1f".format(viewZoom)}× Reset", style = MaterialTheme.typography.labelSmall, color = ElectricCyan, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                            }
+                    }
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isComparingOriginal) {
+                        Surface(color = Color(0xCC0D111D), shape = RoundedCornerShape(50)) {
+                            Text("ORIGINAL", style = MaterialTheme.typography.labelSmall, color = ElectricCyan, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
+                    }
+                    listOf(1f to "1×", 2f to "2×", 3f to "3×", 4f to "4×").forEach { (z, lbl) ->
+                        Surface(
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                viewZoom = z
+                                if (z <= 1.05f) { viewPanX = 0f; viewPanY = 0f }
+                            },
+                            color = if (kotlin.math.abs(viewZoom - z) < 0.25f) ElectricCyan.copy(alpha = 0.28f) else Color(0xBB0D111D),
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, ElectricCyan.copy(alpha = if (kotlin.math.abs(viewZoom - z) < 0.25f) 0.9f else 0.4f)),
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("cutout_zoom_${lbl.removeSuffix("×")}x")
+                        ) {
+                            Text(
+                                lbl,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricCyan,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
@@ -602,35 +739,47 @@ fun CutoutStudioScreen(
                 }
             }
 
-            statusMessage?.let { msg ->
-                Surface(
-                    color = Color(0xDD121726),
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(6.dp)
-                        .clickable { statusMessage = null }
-                ) {
-                    Text(
-                        msg,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ElectricCyan,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
-            }
+            StudioStatusPill(
+                message = statusMessage,
+                onDismiss = { statusMessage = null },
+                compact = true,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
         }
 
-        // Contextual Tool Controls Panel
+        EditorPanelResizeHandle(
+            isExpanded = panelState.isExpanded,
+            onToggleExpand = { panelState.toggleExpanded() },
+            onDragDeltaDp = { deltaDp ->
+                panelState.updateOffset(
+                    (panelState.heightOffsetDp + deltaDp.value)
+                        .coerceIn(
+                            (minPanelHeightDp - basePanelHeightDp).value,
+                            (maxPanelHeightDp - basePanelHeightDp).value
+                        )
+                )
+            },
+            onResetHeight = { panelState.reset() },
+            onDragStateChange = { isDraggingPanel = it },
+            testTagPrefix = "cutout_panel_resize"
+        )
+
+        // Contextual Tool Controls Panel (responsive & drag-resizable)
+        val panelBgFade = MaterialTheme.colorScheme.surface
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = panelBgFade,
             tonalElevation = 3.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(148.dp)
+                .height(resolvedPanelHeightDp)
         ) {
-            if (showLibraryTab) {
+            Box(modifier = Modifier.fillMaxSize()) {
+            Crossfade(
+                targetState = showLibraryTab to activeTool,
+                animationSpec = tween(150),
+                label = "cutout_tool_crossfade"
+            ) { (isLibrary, currentTool) ->
+            if (isLibrary) {
                 MyCutoutsPanel(
                     cutouts = savedCutouts,
                     insertLabel = insertActionLabel ?: "Edit",
@@ -653,10 +802,43 @@ fun CutoutStudioScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    when (activeTool) {
+                    val runEdgeCleanup: () -> Unit = {
+                        val cur = workingBitmap
+                        if (cur != null && !isProcessing) {
+                            StudioHaptics.confirm(hapticView)
+                            scope.launch {
+                                isProcessing = true
+                                val px = defringePx
+                                val next = withContext(Dispatchers.Default) {
+                                    CutoutEngine.contractAndDefringe(cur, px)
+                                }
+                                pushWorkingBitmap(next)
+                                isProcessing = false
+                                statusMessage = "Defringed halo edges (${px}px)"
+                            }
+                        }
+                    }
+                    val runGlobalFeather: () -> Unit = {
+                        val cur = workingBitmap
+                        if (cur != null && !isProcessing && featherPx >= 0.75f) {
+                            StudioHaptics.confirm(hapticView)
+                            scope.launch {
+                                isProcessing = true
+                                val f = featherPx
+                                val next = withContext(Dispatchers.Default) {
+                                    CutoutEngine.applyGlobalEdgeFeather(cur, f)
+                                }
+                                pushWorkingBitmap(next)
+                                isProcessing = false
+                                statusMessage = "Applied ${f.toInt()}px global edge feather"
+                            }
+                        }
+                    }
+                    when (currentTool) {
                         CutoutTool.LASSO -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -664,21 +846,29 @@ fun CutoutStudioScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "Draw a loop around the face/object",
+                                    "Draw a loop around subject",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ElectricCyan
+                                    color = MaterialTheme.colorScheme.secondary
                                 )
                                 FilterChip(
                                     selected = invertLasso,
-                                    onClick = { invertLasso = !invertLasso },
+                                    onClick = {
+                                        StudioHaptics.tick(hapticView)
+                                        invertLasso = !invertLasso
+                                    },
                                     label = { Text(if (invertLasso) "Erase Inside" else "Keep Inside") }
                                 )
                             }
-                            Text("Edge Feather: ${featherPx.toInt()}px", style = MaterialTheme.typography.labelSmall)
-                            Slider(
+                            ResettableSliderRow(
+                                label = "Global Edge Feather",
+                                valueText = "${featherPx.toInt()}px",
                                 value = featherPx,
+                                defaultValue = 2f,
                                 onValueChange = { featherPx = it },
-                                valueRange = 0f..20f
+                                valueRange = 0f..20f,
+                                resetEpsilon = 0.25f,
+                                sliderTestTag = "cutout_lasso_feather_slider",
+                                resetTestTag = "cutout_lasso_feather_reset"
                             )
                         }
                         CutoutTool.ERASE_BRUSH, CutoutTool.RESTORE_BRUSH -> {
@@ -688,17 +878,70 @@ fun CutoutStudioScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (activeTool == CutoutTool.RESTORE_BRUSH) StudioEmerald else ElectricCyan
                             )
-                            Text("Brush Size: ${(brushRadius * 1000).toInt()} • Feather: ${featherPx.toInt()}px", style = MaterialTheme.typography.labelSmall)
-                            Slider(value = brushRadius, onValueChange = { brushRadius = it }, valueRange = 0.015f..0.12f)
-                            Slider(value = featherPx, onValueChange = { featherPx = it }, valueRange = 0f..16f)
+                            ResettableSliderRow(
+                                label = "Brush Size",
+                                valueText = "${(brushRadius * 1000).toInt()}",
+                                value = brushRadius,
+                                defaultValue = 0.045f,
+                                onValueChange = { brushRadius = it },
+                                valueRange = 0.015f..0.12f,
+                                resetEpsilon = 0.002f,
+                                sliderTestTag = "cutout_brush_size_slider",
+                                resetTestTag = "cutout_brush_size_reset"
+                            )
+                            ResettableSliderRow(
+                                label = "Brush Hardness",
+                                valueText = "${(brushHardness * 100).toInt()}%",
+                                value = brushHardness,
+                                defaultValue = 0.75f,
+                                onValueChange = { brushHardness = it },
+                                valueRange = 0f..1f,
+                                resetEpsilon = 0.03f,
+                                sliderTestTag = "cutout_brush_hardness_slider",
+                                resetTestTag = "cutout_brush_hardness_reset"
+                            )
+                            ResettableSliderRow(
+                                label = "Global Edge Feather",
+                                valueText = "${featherPx.toInt()}px",
+                                value = featherPx,
+                                defaultValue = 2f,
+                                onValueChange = { featherPx = it },
+                                valueRange = 0f..20f,
+                                resetEpsilon = 0.25f,
+                                sliderTestTag = "cutout_feather_slider",
+                                resetTestTag = "cutout_feather_reset"
+                            )
                         }
                         CutoutTool.TAP_COLOR_ERASE, CutoutTool.GLOBAL_COLOR_KEY -> {
+                            val bgRowScroll = rememberScrollState()
+                            val bgRowFade = MaterialTheme.colorScheme.surface
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScrollFade(bgRowScroll, bgRowFade)
+                                    .horizontalScroll(bgRowScroll),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Quick BG:", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                                Text("Quick BG:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                FilterChip(
+                                    selected = false,
+                                    enabled = workingBitmap != null && !isProcessing,
+                                    onClick = {
+                                        val cur = workingBitmap ?: return@FilterChip
+                                        scope.launch {
+                                            isProcessing = true
+                                            val next = withContext(Dispatchers.Default) {
+                                                CutoutEngine.removeEdgeBackground(cur, tolerance)
+                                            }
+                                            pushWorkingBitmap(next)
+                                            isProcessing = false
+                                            statusMessage = "Auto-removed outer edge background"
+                                        }
+                                    },
+                                    label = { Text("Auto Edges", maxLines = 1, softWrap = false) },
+                                    modifier = Modifier.testTag("cutout_auto_edge_bg_btn")
+                                )
                                 listOf(
                                     "White" to android.graphics.Color.WHITE,
                                     "Green" to android.graphics.Color.GREEN,
@@ -723,26 +966,79 @@ fun CutoutStudioScreen(
                                     )
                                 }
                             }
-                            Text(
-                                "Color Tolerance: ${(tolerance * 100).toInt()}% (${if (activeTool == CutoutTool.GLOBAL_COLOR_KEY) "tap to erase everywhere" else "tap connected area"})",
-                                style = MaterialTheme.typography.labelSmall
+                            ResettableSliderRow(
+                                label = "Color Tolerance",
+                                valueText = "${(tolerance * 100).toInt()}%",
+                                value = tolerance,
+                                defaultValue = 0.18f,
+                                onValueChange = { tolerance = it },
+                                valueRange = 0.04f..0.55f,
+                                resetEpsilon = 0.01f,
+                                sliderTestTag = "cutout_tolerance_slider",
+                                resetTestTag = "cutout_tolerance_reset"
                             )
-                            Slider(value = tolerance, onValueChange = { tolerance = it }, valueRange = 0.04f..0.55f)
                         }
                     }
+                    // Shared Halo / Defringe (1-3px) & Global Edge Feather actions
+                    val haloScroll = rememberScrollState()
+                    val haloFade = MaterialTheme.colorScheme.surface
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScrollFade(haloScroll, haloFade)
+                            .horizontalScroll(haloScroll)
+                    ) {
+                        Text("Halo Fix:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        listOf(1, 2, 3).forEach { px ->
+                            FilterChip(
+                                selected = defringePx == px,
+                                onClick = {
+                                    StudioHaptics.tick(hapticView)
+                                    defringePx = px
+                                },
+                                label = { Text("${px}px") },
+                                modifier = Modifier.testTag("cutout_defringe_${px}px")
+                            )
+                        }
+                        FilterChip(
+                            selected = false,
+                            enabled = workingBitmap != null && !isProcessing,
+                            onClick = runEdgeCleanup,
+                            label = { Text("Defringe", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("cutout_defringe_apply_btn")
+                        )
+                        FilterChip(
+                            selected = false,
+                            enabled = workingBitmap != null && !isProcessing && featherPx >= 0.75f,
+                            onClick = runGlobalFeather,
+                            label = { Text("Smooth Edge", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("cutout_apply_feather_btn")
+                        )
+                    }
                 }
+            }
+            }
+            VerticalBottomScrollFade(
+                fadeColor = panelBgFade,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
             }
         }
 
         // Bottom Tool Strip
+        val toolStripColor = MaterialTheme.colorScheme.surfaceContainerLow
+        val toolStripScroll = rememberScrollState()
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = toolStripColor,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScrollFade(toolStripScroll, toolStripColor)
+                    .horizontalScroll(toolStripScroll)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -766,6 +1062,7 @@ fun CutoutStudioScreen(
                 }
             }
         }
+        }
     }
 
     if (showSaveDialog) {
@@ -773,7 +1070,12 @@ fun CutoutStudioScreen(
             onDismissRequest = { showSaveDialog = false },
             title = { Text("Save Transparent Cutout") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .imePadding(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         "Saved locally as a trimmed PNG in My Cutouts for instant reuse in images & video PiP.",
                         style = MaterialTheme.typography.bodySmall,
@@ -786,41 +1088,90 @@ fun CutoutStudioScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("cutout_name_input")
                     )
+                    Text("Sticker Die-Cut Border (optional)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                    val borderScroll = rememberScrollState()
+                    val borderFade = MaterialTheme.colorScheme.surfaceContainerHigh
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScrollFade(borderScroll, borderFade)
+                            .horizontalScroll(borderScroll)
+                    ) {
+                        val borderChoices = listOf(
+                            "Off" to null,
+                            "White" to android.graphics.Color.WHITE,
+                            "Gold" to 0xFFFFD43BL.toInt(),
+                            "Cyan" to 0xFF00E5FFL.toInt(),
+                            "Black" to 0xFF111520L.toInt()
+                        )
+                        borderChoices.forEach { (label, colorVal) ->
+                            FilterChip(
+                                selected = saveOutlineColor == colorVal,
+                                onClick = { saveOutlineColor = colorVal },
+                                label = { Text(label, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("cutout_save_border_${label.lowercase()}")
+                            )
+                        }
+                    }
+                    if (saveOutlineColor != null) {
+                        Text("Border Thickness: ${saveOutlineWidth.toInt()}px", style = MaterialTheme.typography.labelSmall)
+                        Slider(
+                            value = saveOutlineWidth,
+                            onValueChange = { saveOutlineWidth = it },
+                            valueRange = 4f..24f
+                        )
+                    }
                     Button(
                         onClick = {
                             val bmp = workingBitmap ?: return@Button
                             val name = cutoutNameInput.ifBlank { "WA Sticker" }
+                            val outlineCol = saveOutlineColor
+                            val outlineW = saveOutlineWidth
                             showSaveDialog = false
                             scope.launch {
                                 isProcessing = true
-                                val stickerFile = withContext(Dispatchers.IO) {
-                                    val trimmed = CutoutEngine.trimTransparentBounds(bmp, paddingPx = 8)
-                                    val sq = android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888)
-                                    val c = android.graphics.Canvas(sq)
-                                    val sc = minOf(480f / trimmed.width.coerceAtLeast(1), 480f / trimmed.height.coerceAtLeast(1))
-                                    val dw = trimmed.width * sc
-                                    val dh = trimmed.height * sc
-                                    c.drawBitmap(trimmed, null, android.graphics.RectF((512f - dw) / 2f, (512f - dh) / 2f, (512f + dw) / 2f, (512f + dh) / 2f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-                                    if (trimmed !== bmp) trimmed.recycle()
-                                    val out = mediaFileManager.createExportFile("${name}_sticker", "webp")
-                                    java.io.FileOutputStream(out).use { fos ->
-                                        val cf = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                                            android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
-                                        } else {
-                                            @Suppress("DEPRECATION")
-                                            android.graphics.Bitmap.CompressFormat.WEBP
+                                val stickerResult = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        val prepared = if (outlineCol != null) {
+                                            CutoutEngine.applyStickerOutline(bmp, outlineW, outlineCol)
+                                        } else bmp
+                                        val trimmed = CutoutEngine.trimTransparentBounds(prepared, paddingPx = 8)
+                                        val sq = android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888)
+                                        try {
+                                            val c = android.graphics.Canvas(sq)
+                                            val sc = minOf(480f / trimmed.width.coerceAtLeast(1), 480f / trimmed.height.coerceAtLeast(1))
+                                            val dw = trimmed.width * sc
+                                            val dh = trimmed.height * sc
+                                            c.drawBitmap(trimmed, null, android.graphics.RectF((512f - dw) / 2f, (512f - dh) / 2f, (512f + dw) / 2f, (512f + dh) / 2f), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                                            val out = mediaFileManager.createExportFile("${name}_sticker", "webp")
+                                            java.io.FileOutputStream(out).use { fos ->
+                                                val cf = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                                                    android.graphics.Bitmap.CompressFormat.WEBP_LOSSY
+                                                } else {
+                                                    @Suppress("DEPRECATION")
+                                                    android.graphics.Bitmap.CompressFormat.WEBP
+                                                }
+                                                sq.compress(cf, 86, fos)
+                                            }
+                                            mediaFileManager.saveFileToGallery(out, "image/webp", out.name)
+                                            CutoutEngine.saveCutoutPng(mediaFileManager.cutoutsDir, name, prepared)
+                                            out
+                                        } finally {
+                                            if (trimmed !== prepared) trimmed.recycle()
+                                            if (prepared !== bmp) prepared.recycle()
+                                            sq.recycle()
                                         }
-                                        sq.compress(cf, 86, fos)
                                     }
-                                    sq.recycle()
-                                    mediaFileManager.saveFileToGallery(out, "image/webp", out.name)
-                                    CutoutEngine.saveCutoutPng(mediaFileManager.cutoutsDir, name, bmp)
-                                    out
                                 }
                                 isProcessing = false
-                                refreshLibrary()
-                                statusMessage = "Saved WA Sticker (${stickerFile.name})"
-                                mediaFileManager.shareExportedFile(stickerFile.absolutePath, "image/webp")
+                                stickerResult.onSuccess { stickerFile ->
+                                    refreshLibrary()
+                                    statusMessage = "Saved WA Sticker (${stickerFile.name})"
+                                    mediaFileManager.shareExportedFile(stickerFile.absolutePath, "image/webp")
+                                }.onFailure { err ->
+                                    statusMessage = "WA Sticker failed: ${err.localizedMessage ?: "unknown error"}"
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color(0xFF041C14)),
@@ -835,11 +1186,20 @@ fun CutoutStudioScreen(
                     onClick = {
                         val bmp = workingBitmap ?: return@Button
                         val name = cutoutNameInput.ifBlank { "My Cutout" }
+                        val outlineCol = saveOutlineColor
+                        val outlineW = saveOutlineWidth
                         showSaveDialog = false
                         scope.launch {
                             isProcessing = true
                             val saved = withContext(Dispatchers.IO) {
-                                CutoutEngine.saveCutoutPng(mediaFileManager.cutoutsDir, name, bmp)
+                                val prepared = if (outlineCol != null) {
+                                    CutoutEngine.applyStickerOutline(bmp, outlineW, outlineCol)
+                                } else bmp
+                                try {
+                                    CutoutEngine.saveCutoutPng(mediaFileManager.cutoutsDir, name, prepared)
+                                } finally {
+                                    if (prepared !== bmp) prepared.recycle()
+                                }
                             }
                             isProcessing = false
                             refreshLibrary()
@@ -954,10 +1314,24 @@ private fun CutoutTab(
     testTag: String,
     onClick: () -> Unit
 ) {
+    val hapticView = LocalView.current
+    val pillColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = tween(160),
+        label = "cutout_tab_pill"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(160),
+        label = "cutout_tab_content"
+    )
     Surface(
-        onClick = onClick,
+        onClick = {
+            if (!selected) StudioHaptics.tick(hapticView)
+            onClick()
+        },
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) ElectricViolet.copy(alpha = 0.24f) else Color.Transparent,
+        color = pillColor,
         modifier = Modifier.testTag(testTag)
     ) {
         Column(
@@ -967,18 +1341,25 @@ private fun CutoutTab(
             Icon(
                 icon,
                 contentDescription = label,
-                tint = if (selected) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = contentColor,
                 modifier = Modifier.size(19.dp)
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) ElectricCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = contentColor,
                 maxLines = 1
             )
         }
     }
+}
+
+private enum class CutoutBackdrop(val label: String, val swatchColor: Color) {
+    CHECKER("Checker", Color(0xFF475569)),
+    BLACK("Black", Color(0xFF000000)),
+    WHITE("White", Color(0xFFFFFFFF)),
+    GREEN("Green", Color(0xFF00E676))
 }
 
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCheckerboard(rect: Rect, cellPx: Float) {

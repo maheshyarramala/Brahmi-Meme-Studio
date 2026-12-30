@@ -57,11 +57,12 @@ object ProjectBackupManager {
     suspend fun exportBackupToUri(
         context: Context,
         targetUri: Uri,
-        database: AppDatabase
+        database: AppDatabase,
+        projectIds: Set<String>? = null
     ): BackupSummary = withContext(Dispatchers.IO) {
         val out = context.contentResolver.openOutputStream(targetUri)
             ?: error("Could not open backup destination")
-        out.use { exportBackupToStream(context, it, database) }
+        out.use { exportBackupToStream(context, it, database, projectIds) }
     }
 
     suspend fun importBackupFromUri(
@@ -77,11 +78,13 @@ object ProjectBackupManager {
     suspend fun exportBackupToStream(
         context: Context,
         outputStream: OutputStream,
-        database: AppDatabase
+        database: AppDatabase,
+        projectIds: Set<String>? = null
     ): BackupSummary = withContext(Dispatchers.IO) {
-        val projects = database.projectDao().observeAllProjects().first()
-        val templates = database.userTemplateDao().observeUserTemplates().first()
-        val fonts = database.customFontDao().observeCustomFonts().first()
+        val allProjects = database.projectDao().observeAllProjects().first()
+        val projects = if (projectIds != null) allProjects.filter { it.id in projectIds } else allProjects
+        val templates = if (projectIds != null) emptyList() else database.userTemplateDao().observeUserTemplates().first()
+        val fonts = if (projectIds != null) emptyList() else database.customFontDao().observeCustomFonts().first()
 
         val entryFiles = linkedMapOf<String, File>()
         val pathToEntryName = linkedMapOf<String, String>()

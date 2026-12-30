@@ -1,9 +1,16 @@
 package com.example.feature.imageeditor
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,46 +30,67 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Texture
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.ui.platform.LocalView
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.horizontalScrollFade
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +98,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,10 +116,14 @@ import com.example.domain.model.BrushStyle
 import com.example.domain.model.BubbleTailDir
 import com.example.domain.model.CropMaskShape
 import com.example.domain.model.DrawingLayer
+import com.example.domain.model.GradientScrimMode
 import com.example.domain.model.ImageFilterPreset
+import com.example.domain.model.OverlayMaskShape
 import com.example.domain.model.ShapeKind
 import com.example.domain.model.TextAlignMode
+import com.example.ui.components.HexColorPickerDialog
 import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.StudioEmerald
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.StudioCoral
 
@@ -101,7 +139,8 @@ internal fun TextToolPanel(
     viewModel: ImageEditorViewModel,
     fonts: List<AppFont>,
     creatorHandle: String,
-    onPickTextTexture: () -> Unit = {}
+    onPickTextTexture: () -> Unit = {},
+    onOpenBadgeBuilder: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val presetFile = remember(context) { com.example.core.typography.TextStylePresetStore.presetFile(context.filesDir) }
@@ -112,25 +151,58 @@ internal fun TextToolPanel(
 
     val textLayer = state.selectedTextLayer
     var dialogueLang by remember { mutableStateOf("TE") }
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 FilterChip(selected = false, onClick = { viewModel.addTextLayer("TOP TEXT", y = 0.14f) }, label = { Text("+ Top") })
                 FilterChip(selected = false, onClick = { viewModel.addTextLayer("BOTTOM TEXT", y = 0.86f) }, label = { Text("+ Bottom") })
                 FilterChip(selected = false, onClick = { viewModel.addTextLayer("Caption", y = 0.5f) }, label = { Text("+ Free Text") })
+                FilterChip(
+                    selected = false,
+                    onClick = onOpenBadgeBuilder,
+                    leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Badge", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("text_watermark_badge_btn")
+                )
+                if (textLayer != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.copySelectedTextStyle() },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Copy Style", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("text_copy_style_btn")
+                    )
+                    if (state.copiedTextStyle != null) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.pasteTextStyleToSelected() },
+                            leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Paste Style", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("text_paste_style_btn")
+                        )
+                    }
+                }
                 if (creatorHandle.isNotBlank()) {
                     FilterChip(
                         selected = false,
                         onClick = { viewModel.stampCreatorHandle(creatorHandle) },
-                        leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        label = { Text("Stamp ${if (creatorHandle.startsWith("@")) creatorHandle else "@$creatorHandle"}") }
+                        label = { Text("Stamp ${if (creatorHandle.startsWith("@")) creatorHandle else "@$creatorHandle"}", maxLines = 1, softWrap = false) }
                     )
                 }
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                Text("Dialogue:", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+            val dialogueScroll = rememberScrollState()
+            val panelFade = MaterialTheme.colorScheme.surface
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScrollFade(dialogueScroll, panelFade)
+                    .horizontalScroll(dialogueScroll)
+            ) {
+                Text("Dialogue:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 FilterChip(selected = dialogueLang == "TE", onClick = { dialogueLang = "TE" }, label = { Text("TE") })
                 FilterChip(selected = dialogueLang == "HI", onClick = { dialogueLang = "HI" }, label = { Text("HI") })
                 FilterChip(selected = dialogueLang == "EN", onClick = { dialogueLang = "EN" }, label = { Text("EN") })
@@ -148,20 +220,92 @@ internal fun TextToolPanel(
                 OutlinedTextField(
                     value = textLayer.text,
                     onValueChange = { txt -> viewModel.updateSelectedText { it.copy(text = txt, name = txt.take(16).ifBlank { "Text" }) } },
-                    label = { Text("Caption text (double-tap canvas to quick edit)") },
+                    label = { Text("Caption (tap words below or wrap *words* to highlight)") },
                     singleLine = false,
-                    maxLines = 2,
+                    maxLines = 3,
                     modifier = Modifier.fillMaxWidth().testTag("img_text_input")
                 )
             }
+            // Tap-a-word inline two-tone highlighter strip
+            val wordTokens = com.example.core.typography.InlineHighlightParser.tokenizeForToggle(textLayer.text)
+            if (wordTokens.size >= 2) {
+                item {
+                    val hasHighlight = com.example.core.typography.InlineHighlightParser.hasHighlights(textLayer.text)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            "Highlight:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        wordTokens.forEachIndexed { idx, tok ->
+                            FilterChip(
+                                selected = tok.isHighlighted,
+                                onClick = {
+                                    viewModel.beginGestureUndo()
+                                    val updated = com.example.core.typography.InlineHighlightParser.toggleToken(textLayer.text, idx)
+                                    viewModel.updateSelectedText { it.copy(text = updated) }
+                                },
+                                label = {
+                                    Text(
+                                        tok.text,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        color = if (tok.isHighlighted) Color(textLayer.highlightColorHex.toInt()) else MaterialTheme.colorScheme.onSurface
+                                    )
+                                },
+                                modifier = Modifier.testTag("text_highlight_word_$idx")
+                            )
+                        }
+                        if (hasHighlight) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    viewModel.beginGestureUndo()
+                                    val cleared = com.example.core.typography.InlineHighlightParser.clearHighlights(textLayer.text)
+                                    viewModel.updateSelectedText { it.copy(text = cleared) }
+                                },
+                                label = { Text("Clear", maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("text_highlight_clear_btn")
+                            )
+                        }
+                    }
+                    if (hasHighlight && !textLayer.gradientEnabled && textLayer.textureImagePath.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text("Highlight Word Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        ColorSwatchRow(
+                            selectedHex = textLayer.highlightColorHex,
+                            onSelect = { hex ->
+                                viewModel.beginGestureUndo()
+                                viewModel.updateSelectedText { it.copy(highlightColorHex = hex) }
+                            },
+                            dotSize = 26,
+                            recentColors = state.recentColors,
+                            onRecordRecent = { viewModel.recordRecentColor(it) },
+                            onClearRecents = { viewModel.clearRecentColors() },
+                            onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_HIGHLIGHT) }
+                        )
+                    }
+                }
+            }
             // Saved Text Style Presets Strip
             item {
+                val stylesScroll = rememberScrollState()
+                val panelFade = MaterialTheme.colorScheme.surface
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScrollFade(stylesScroll, panelFade)
+                        .horizontalScroll(stylesScroll)
                 ) {
-                    Text("Styles:", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                    Text("Styles:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                     FilterChip(
                         selected = false,
                         onClick = {
@@ -184,6 +328,7 @@ internal fun TextToolPanel(
                                         Icons.Rounded.Close,
                                         contentDescription = "Delete style ${preset.name}",
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .size(16.dp)
                                             .clickable {
                                                 val updated = userPresets.filterNot { it.id == preset.id }
@@ -219,7 +364,7 @@ internal fun TextToolPanel(
 
             if (!showAdvancedFx) {
                 item {
-                    Text("Font Family", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                    Text("Font Family", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         fonts.forEach { f ->
                             FilterChip(
@@ -231,10 +376,14 @@ internal fun TextToolPanel(
                     }
                 }
                 item {
-                    Text("Text Color", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                    Text("Text Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                     ColorSwatchRow(
                         selectedHex = textLayer.textColorHex,
-                        onSelect = { hex -> viewModel.updateSelectedText { it.copy(textColorHex = hex) } }
+                        onSelect = { hex -> viewModel.updateSelectedText { it.copy(textColorHex = hex) } },
+                        recentColors = state.recentColors,
+                        onRecordRecent = { viewModel.recordRecentColor(it) },
+                        onClearRecents = { viewModel.clearRecentColors() },
+                        onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_FILL) }
                     )
                 }
                 item {
@@ -243,13 +392,19 @@ internal fun TextToolPanel(
                         value = textLayer.fontSizePx,
                         onValueChange = { s -> viewModel.updateSelectedText { it.copy(fontSizePx = s) } },
                         onGestureStart = { viewModel.beginGestureUndo() },
-                        valueRange = 28f..130f
+                        valueRange = 28f..130f,
+                        defaultValue = 68f,
+                        resetEpsilon = 1f,
+                        resetTestTag = "text_size_reset"
                     )
                     UndoableSlider(
                         value = textLayer.strokeWidthPx,
                         onValueChange = { s -> viewModel.updateSelectedText { it.copy(strokeWidthPx = s) } },
                         onGestureStart = { viewModel.beginGestureUndo() },
-                        valueRange = 0f..22f
+                        valueRange = 0f..22f,
+                        defaultValue = 4f,
+                        resetEpsilon = 0.5f,
+                        resetTestTag = "text_outline_reset"
                     )
                 }
                 item {
@@ -276,53 +431,133 @@ internal fun TextToolPanel(
                 }
                 if (textLayer.strokeWidthPx > 0f) {
                     item {
-                        Text("Stroke Outline Color", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                        Text("Stroke Outline Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                         ColorSwatchRow(
                             selectedHex = textLayer.strokeColorHex,
                             onSelect = { hex -> viewModel.updateSelectedText { it.copy(strokeColorHex = hex) } },
-                            dotSize = 28
+                            dotSize = 28,
+                            recentColors = state.recentColors,
+                            onRecordRecent = { viewModel.recordRecentColor(it) },
+                            onClearRecents = { viewModel.clearRecentColors() },
+                            onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_STROKE) }
                         )
                     }
                 }
                 if (textLayer.gradientEnabled) {
                     item {
-                        Text("Gradient End Color", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                        Text("Gradient End Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                         ColorSwatchRow(
                             selectedHex = textLayer.gradientEndColorHex,
                             onSelect = { hex -> viewModel.updateSelectedText { it.copy(gradientEndColorHex = hex) } },
-                            dotSize = 28
+                            dotSize = 28,
+                            recentColors = state.recentColors,
+                            onRecordRecent = { viewModel.recordRecentColor(it) },
+                            onClearRecents = { viewModel.clearRecentColors() },
+                            onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_GRADIENT) }
                         )
                     }
                 }
                 if (android.graphics.Color.alpha(textLayer.backgroundColorHex.toInt()) > 0) {
                     item {
-                        Text("Background Box Color", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                        Text("Background Pill • Roundness: ${textLayer.backgroundCornerPx.toInt()}px • Pad: ${textLayer.backgroundPaddingPx.toInt()}px", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                         ColorSwatchRow(
                             selectedHex = textLayer.backgroundColorHex and 0x00FFFFFFL,
                             onSelect = { hex ->
                                 val semiBg = (0xCCL shl 24) or (hex and 0x00FFFFFFL)
                                 viewModel.updateSelectedText { it.copy(backgroundColorHex = semiBg) }
                             },
-                            dotSize = 28
+                            dotSize = 28,
+                            recentColors = state.recentColors,
+                            onRecordRecent = { viewModel.recordRecentColor(it) },
+                            onClearRecents = { viewModel.clearRecentColors() },
+                            onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_BG) }
+                        )
+                        Text("Corner Roundness", style = MaterialTheme.typography.labelSmall)
+                        UndoableSlider(
+                            value = textLayer.backgroundCornerPx,
+                            onValueChange = { r -> viewModel.updateSelectedText { it.copy(backgroundCornerPx = r) } },
+                            onGestureStart = { viewModel.beginGestureUndo() },
+                            valueRange = 0f..48f,
+                            defaultValue = 14f,
+                            resetTestTag = "text_corner_reset"
+                        )
+                        Text("Pill Padding", style = MaterialTheme.typography.labelSmall)
+                        UndoableSlider(
+                            value = textLayer.backgroundPaddingPx,
+                            onValueChange = { p -> viewModel.updateSelectedText { it.copy(backgroundPaddingPx = p) } },
+                            onGestureStart = { viewModel.beginGestureUndo() },
+                            valueRange = 4f..48f,
+                            defaultValue = 16f,
+                            resetTestTag = "text_padding_reset"
                         )
                     }
                 }
                 item {
-                    Text("Opacity • Rotation (${textLayer.rotationDeg.toInt()}°)", style = MaterialTheme.typography.labelMedium)
-                    UndoableSlider(value = textLayer.opacity, onValueChange = { v -> viewModel.transformSelectedLayer(opacity = v) }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.1f..1f)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Opacity: ${(textLayer.opacity * 100).toInt()}% • Rotation: ${textLayer.rotationDeg.toInt()}°", style = MaterialTheme.typography.labelMedium)
+                        if (kotlin.math.abs(textLayer.rotationDeg) >= 1f) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    viewModel.beginGestureUndo()
+                                    viewModel.transformSelectedLayer(rotationDelta = -textLayer.rotationDeg)
+                                },
+                                label = { Text("Reset 0°") },
+                                modifier = Modifier.testTag("text_reset_rotation_btn")
+                            )
+                        }
+                    }
+                    UndoableSlider(
+                        value = textLayer.opacity,
+                        onValueChange = { v -> viewModel.transformSelectedLayer(opacity = v) },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = 0.1f..1f,
+                        defaultValue = 1f,
+                        resetEpsilon = 0.02f,
+                        resetTestTag = "text_opacity_reset"
+                    )
                     UndoableSlider(
                         value = textLayer.rotationDeg.coerceIn(-180f, 180f),
                         onValueChange = { target ->
                             viewModel.transformSelectedLayer(rotationDelta = target - textLayer.rotationDeg)
                         },
                         onGestureStart = { viewModel.beginGestureUndo() },
-                        valueRange = -180f..180f
+                        valueRange = -180f..180f,
+                        defaultValue = 0f,
+                        resetEpsilon = 0.5f,
+                        resetTestTag = "text_rotation_slider_reset"
                     )
                 }
             } else {
                 // Advanced 3D & FX (PixelLab-Style Typography + Spacing + Nudge)
                 item {
-                    Text("PixelLab Effects", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+                    val hasAnyFx = textLayer.depth3dPx > 0.5f || kotlin.math.abs(textLayer.curveDeg) >= 1f ||
+                        textLayer.reflectionEnabled || textLayer.innerShadowEnabled ||
+                        !textLayer.textureImagePath.isNullOrBlank() || textLayer.skewX != 0f || textLayer.skewY != 0f
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("PixelLab Effects", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                        if (hasAnyFx) {
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    viewModel.beginGestureUndo()
+                                    viewModel.updateSelectedText {
+                                        it.copy(
+                                            depth3dPx = 0f,
+                                            curveDeg = 0f,
+                                            reflectionEnabled = false,
+                                            innerShadowEnabled = false,
+                                            textureImagePath = null,
+                                            skewX = 0f,
+                                            skewY = 0f
+                                        )
+                                    }
+                                },
+                                label = { Text("Reset FX") },
+                                modifier = Modifier.testTag("text_reset_fx_btn")
+                            )
+                        }
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -381,19 +616,108 @@ internal fun TextToolPanel(
                 }
                 if (textLayer.depth3dPx > 0.5f) {
                     item {
-                        Text("3D Depth: ${textLayer.depth3dPx.toInt()}px", style = MaterialTheme.typography.labelSmall)
+                        Text("3D Depth: ${textLayer.depth3dPx.toInt()}px • Angle: ${textLayer.depth3dAngleDeg.toInt()}°", style = MaterialTheme.typography.labelSmall)
                         UndoableSlider(
                             value = textLayer.depth3dPx,
                             onValueChange = { d -> viewModel.updateSelectedText { it.copy(depth3dPx = d) } },
                             onGestureStart = { viewModel.beginGestureUndo() },
-                            valueRange = 0f..22f
+                            valueRange = 0f..22f,
+                            defaultValue = 0f,
+                            resetEpsilon = 0.25f,
+                            resetTestTag = "text_3d_depth_reset"
                         )
-                        Text("3D Extrude Color", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                        UndoableSlider(
+                            value = textLayer.depth3dAngleDeg,
+                            onValueChange = { a -> viewModel.updateSelectedText { it.copy(depth3dAngleDeg = a) } },
+                            onGestureStart = { viewModel.beginGestureUndo() },
+                            valueRange = -180f..180f,
+                            defaultValue = 45f,
+                            resetEpsilon = 0.5f,
+                            resetTestTag = "text_3d_angle_reset"
+                        )
+                        Text("3D Extrude Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                         ColorSwatchRow(
                             selectedHex = textLayer.depth3dColorHex,
                             onSelect = { hex -> viewModel.updateSelectedText { it.copy(depth3dColorHex = hex) } },
-                            dotSize = 26
+                            dotSize = 26,
+                            recentColors = state.recentColors,
+                            onRecordRecent = { viewModel.recordRecentColor(it) },
+                            onClearRecents = { viewModel.clearRecentColors() },
+                            onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_3D) }
                         )
+                    }
+                }
+                if (textLayer.shadowEnabled) {
+                    item {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Shadow / Glow: ${textLayer.shadowRadiusPx.toInt()}px (X:${textLayer.shadowOffsetX.toInt()}, Y:${textLayer.shadowOffsetY.toInt()})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            FilterChip(
+                                selected = textLayer.shadowOffsetX == 0f && textLayer.shadowOffsetY == 0f && textLayer.shadowRadiusPx >= 12f,
+                                onClick = {
+                                    viewModel.beginGestureUndo()
+                                    viewModel.updateSelectedText {
+                                        it.copy(
+                                            shadowOffsetX = 0f,
+                                            shadowOffsetY = 0f,
+                                            shadowRadiusPx = 18f,
+                                            shadowColorHex = 0xFF00D2FFL
+                                        )
+                                    }
+                                },
+                                label = { Text("Neon Glow") },
+                                modifier = Modifier.testTag("text_shadow_glow_btn")
+                            )
+                        }
+                        ColorSwatchRow(
+                            selectedHex = textLayer.shadowColorHex,
+                            onSelect = { hex ->
+                                val opaque = (0xDDL shl 24) or (hex and 0x00FFFFFFL)
+                                viewModel.beginGestureUndo()
+                                viewModel.updateSelectedText { it.copy(shadowColorHex = opaque) }
+                            },
+                            dotSize = 24,
+                            recentColors = state.recentColors,
+                            onRecordRecent = { viewModel.recordRecentColor(it) },
+                            onClearRecents = { viewModel.clearRecentColors() },
+                            onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.TEXT_SHADOW) }
+                        )
+                        UndoableSlider(
+                            value = textLayer.shadowRadiusPx,
+                            onValueChange = { r -> viewModel.updateSelectedText { it.copy(shadowRadiusPx = r) } },
+                            onGestureStart = { viewModel.beginGestureUndo() },
+                            valueRange = 0f..28f,
+                            defaultValue = 8f,
+                            resetEpsilon = 0.5f,
+                            resetTestTag = "text_shadow_radius_reset"
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Offset X: ${textLayer.shadowOffsetX.toInt()}", style = MaterialTheme.typography.labelSmall)
+                                UndoableSlider(
+                                    value = textLayer.shadowOffsetX,
+                                    onValueChange = { x -> viewModel.updateSelectedText { it.copy(shadowOffsetX = x) } },
+                                    onGestureStart = { viewModel.beginGestureUndo() },
+                                    valueRange = -20f..20f,
+                                    defaultValue = 2f,
+                                    resetEpsilon = 0.5f
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Offset Y: ${textLayer.shadowOffsetY.toInt()}", style = MaterialTheme.typography.labelSmall)
+                                UndoableSlider(
+                                    value = textLayer.shadowOffsetY,
+                                    onValueChange = { y -> viewModel.updateSelectedText { it.copy(shadowOffsetY = y) } },
+                                    onGestureStart = { viewModel.beginGestureUndo() },
+                                    valueRange = -20f..20f,
+                                    defaultValue = 2f,
+                                    resetEpsilon = 0.5f
+                                )
+                            }
+                        }
                     }
                 }
                 if (kotlin.math.abs(textLayer.curveDeg) >= 1f) {
@@ -403,7 +727,10 @@ internal fun TextToolPanel(
                             value = textLayer.curveDeg,
                             onValueChange = { c -> viewModel.updateSelectedText { it.copy(curveDeg = c) } },
                             onGestureStart = { viewModel.beginGestureUndo() },
-                            valueRange = -180f..180f
+                            valueRange = -180f..180f,
+                            defaultValue = 0f,
+                            resetEpsilon = 0.5f,
+                            resetTestTag = "text_curve_reset"
                         )
                     }
                 }
@@ -414,7 +741,10 @@ internal fun TextToolPanel(
                             value = textLayer.reflectionOpacity,
                             onValueChange = { r -> viewModel.updateSelectedText { it.copy(reflectionOpacity = r) } },
                             onGestureStart = { viewModel.beginGestureUndo() },
-                            valueRange = 0.1f..0.85f
+                            valueRange = 0.1f..0.85f,
+                            defaultValue = 0.35f,
+                            resetEpsilon = 0.02f,
+                            resetTestTag = "text_reflection_reset"
                         )
                     }
                 }
@@ -425,14 +755,42 @@ internal fun TextToolPanel(
                             value = textLayer.innerShadowRadiusPx,
                             onValueChange = { r -> viewModel.updateSelectedText { it.copy(innerShadowRadiusPx = r) } },
                             onGestureStart = { viewModel.beginGestureUndo() },
-                            valueRange = 1f..16f
+                            valueRange = 1f..16f,
+                            defaultValue = 6f,
+                            resetEpsilon = 0.25f,
+                            resetTestTag = "text_inner_shadow_reset"
                         )
                     }
                 }
                 item {
-                    Text("Letter Spacing • Line Height", style = MaterialTheme.typography.labelSmall)
-                    UndoableSlider(value = textLayer.letterSpacingEm, onValueChange = { v -> viewModel.updateSelectedText { it.copy(letterSpacingEm = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.05f..0.4f)
-                    UndoableSlider(value = textLayer.lineHeightMultiplier, onValueChange = { v -> viewModel.updateSelectedText { it.copy(lineHeightMultiplier = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.8f..2.2f)
+                    Text(
+                        "Letter Spacing: ${"%.2f".format(textLayer.letterSpacingEm)}em",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    UndoableSlider(
+                        value = textLayer.letterSpacingEm,
+                        onValueChange = { v -> viewModel.updateSelectedText { it.copy(letterSpacingEm = v) } },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = -0.05f..0.4f,
+                        defaultValue = 0.02f,
+                        resetEpsilon = 0.005f,
+                        resetTestTag = "text_letter_spacing_reset"
+                    )
+                    Text(
+                        "Line Height: ${"%.2f".format(textLayer.lineHeightMultiplier)}×",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    UndoableSlider(
+                        value = textLayer.lineHeightMultiplier,
+                        onValueChange = { v -> viewModel.updateSelectedText { it.copy(lineHeightMultiplier = v) } },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = 0.8f..2.2f,
+                        defaultValue = 1.12f,
+                        resetEpsilon = 0.02f,
+                        resetTestTag = "text_line_height_reset"
+                    )
                 }
                 item {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -441,8 +799,22 @@ internal fun TextToolPanel(
                             FilterChip(selected = false, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(skewX = 0f, skewY = 0f) } }, label = { Text("Reset") })
                         }
                     }
-                    UndoableSlider(value = textLayer.skewX, onValueChange = { v -> viewModel.updateSelectedText { it.copy(skewX = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f)
-                    UndoableSlider(value = textLayer.skewY, onValueChange = { v -> viewModel.updateSelectedText { it.copy(skewY = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.4f..0.4f)
+                    UndoableSlider(
+                        value = textLayer.skewX,
+                        onValueChange = { v -> viewModel.updateSelectedText { it.copy(skewX = v) } },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = -0.6f..0.6f,
+                        defaultValue = 0f,
+                        resetEpsilon = 0.01f
+                    )
+                    UndoableSlider(
+                        value = textLayer.skewY,
+                        onValueChange = { v -> viewModel.updateSelectedText { it.copy(skewY = v) } },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = -0.4f..0.4f,
+                        defaultValue = 0f,
+                        resetEpsilon = 0.01f
+                    )
                 }
                 item {
                     NudgeControlRow(viewModel = viewModel)
@@ -456,13 +828,19 @@ internal fun TextToolPanel(
             onDismissRequest = { showSaveStyleDialog = false },
             title = { Text("Save Text Style") },
             text = {
-                OutlinedTextField(
-                    value = newStyleName,
-                    onValueChange = { newStyleName = it },
-                    label = { Text("Preset name (e.g. Brahmi Gold)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("text_style_name_input")
-                )
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                ) {
+                    OutlinedTextField(
+                        value = newStyleName,
+                        onValueChange = { newStyleName = it },
+                        label = { Text("Preset name (e.g. Brahmi Gold)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("text_style_name_input")
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -490,8 +868,11 @@ internal fun TextToolPanel(
 @Composable
 internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorViewModel) {
     val strokeCount = state.document.layers.filterIsInstance<DrawingLayer>().sumOf { it.strokes.size }
-    val showColors = state.activeBrushStyle != BrushStyle.ERASER && state.activeBrushStyle != BrushStyle.CENSOR_MOSAIC
-    LazyColumn(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val showColors = state.activeBrushStyle != BrushStyle.ERASER &&
+        state.activeBrushStyle != BrushStyle.CENSOR_MOSAIC &&
+        state.activeBrushStyle != BrushStyle.CENSOR_BLUR &&
+        state.activeBrushStyle != BrushStyle.CENSOR_REDACT
+    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -502,7 +883,7 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                     if (state.isEyedropperActive) "Eyedropper: Tap canvas to sample color"
                     else "Draw on canvas • $strokeCount ${if (strokeCount == 1) "stroke" else "strokes"}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = ElectricCyan
+                    color = MaterialTheme.colorScheme.secondary
                 )
                 val previewSize = (state.activeBrushWidth * 420f).coerceIn(8f, 34f).dp
                 Box(
@@ -512,18 +893,26 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                     val dotColor = when (state.activeBrushStyle) {
                         BrushStyle.ERASER -> Color.White.copy(alpha = 0.25f)
                         BrushStyle.CENSOR_MOSAIC -> Color(0xFF7B87A8)
+                        BrushStyle.CENSOR_BLUR -> Color(0xFF9FB8D6).copy(alpha = 0.65f)
+                        BrushStyle.CENSOR_REDACT -> Color(0xFF0C0E14)
                         BrushStyle.HIGHLIGHTER -> Color(state.activeBrushColorHex).copy(alpha = 0.45f * state.activeBrushOpacity)
+                        BrushStyle.NEON_GLOW -> Color.White.copy(alpha = 0.95f)
+                        BrushStyle.RECTANGLE -> Color.Transparent
                         else -> Color(state.activeBrushColorHex).copy(alpha = state.activeBrushOpacity)
                     }
+                    val previewShape = if (state.activeBrushStyle == BrushStyle.RECTANGLE || state.activeBrushStyle == BrushStyle.CENSOR_REDACT) RoundedCornerShape(4.dp) else CircleShape
                     Box(
                         modifier = Modifier
                             .size(previewSize)
-                            .clip(CircleShape)
+                            .clip(previewShape)
                             .background(dotColor)
                             .then(
-                                if (state.activeBrushStyle == BrushStyle.ERASER) {
-                                    Modifier.border(1.5.dp, Color.White, CircleShape)
-                                } else Modifier
+                                when (state.activeBrushStyle) {
+                                    BrushStyle.ERASER -> Modifier.border(1.5.dp, Color.White, CircleShape)
+                                    BrushStyle.NEON_GLOW -> Modifier.border(3.dp, Color(state.activeBrushColorHex).copy(alpha = 0.85f), CircleShape)
+                                    BrushStyle.RECTANGLE -> Modifier.border(2.dp, Color(state.activeBrushColorHex).copy(alpha = state.activeBrushOpacity), previewShape)
+                                    else -> Modifier
+                                }
                             )
                     )
                 }
@@ -572,9 +961,16 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
         }
         if (showColors) {
             item {
+                val activeHexRgb = state.activeBrushColorHex and 0x00FFFFFFL
+                val isCustomColor = memeColorPalette.none { (it and 0x00FFFFFFL) == activeHexRgb }
                 ColorSwatchRow(
                     selectedHex = state.activeBrushColorHex,
-                    onSelect = { viewModel.setBrushColor(it) }
+                    onSelect = { viewModel.setBrushColor(it) },
+                    extraCustomHex = if (isCustomColor) state.activeBrushColorHex else null,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.BRUSH) }
                 )
             }
         }
@@ -584,24 +980,33 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                     Text(
                         when (state.activeBrushStyle) {
                             BrushStyle.CENSOR_MOSAIC -> "Mosaic Block: ${(state.activeBrushWidth * 1000).toInt()}"
+                            BrushStyle.CENSOR_BLUR -> "Blur Width: ${(state.activeBrushWidth * 1000).toInt()}"
+                            BrushStyle.CENSOR_REDACT -> "Bar Padding: ${(state.activeBrushWidth * 1000).toInt()}"
                             BrushStyle.ERASER -> "Eraser Size: ${(state.activeBrushWidth * 1000).toInt()}"
                             else -> "Size: ${(state.activeBrushWidth * 1000).toInt()}"
                         },
                         style = MaterialTheme.typography.labelSmall
                     )
-                    Slider(
+                    UndoableSlider(
                         value = state.activeBrushWidth,
                         onValueChange = { viewModel.setBrushWidth(it) },
-                        valueRange = 0.008f..0.08f
+                        onGestureStart = {},
+                        valueRange = 0.008f..0.08f,
+                        defaultValue = 0.018f,
+                        resetEpsilon = 0.001f,
+                        resetTestTag = "draw_reset_size"
                     )
                 }
-                if (showColors) {
+                if (showColors || state.activeBrushStyle == BrushStyle.CENSOR_MOSAIC || state.activeBrushStyle == BrushStyle.CENSOR_BLUR) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Opacity: ${(state.activeBrushOpacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
-                        Slider(
+                        UndoableSlider(
                             value = state.activeBrushOpacity,
                             onValueChange = { viewModel.setBrushOpacity(it) },
-                            valueRange = 0.15f..1f
+                            onGestureStart = {},
+                            valueRange = 0.15f..1f,
+                            defaultValue = 1f,
+                            resetTestTag = "draw_reset_opacity"
                         )
                     }
                 }
@@ -611,11 +1016,78 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
 }
 
 @Composable
-internal fun ShapeToolPanel(state: ImageEditorUiState, viewModel: ImageEditorViewModel) {
+internal fun ShapeToolPanel(
+    state: ImageEditorUiState,
+    viewModel: ImageEditorViewModel,
+    fonts: List<AppFont> = emptyList()
+) {
     val selShape = state.selectedShapeLayer
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val reactionStamps = remember {
+        com.example.data.local.StickerCatalogData.allStickers.filter {
+            it.category == com.example.domain.model.StickerCategory.REACTIONS
+        }
+    }
+    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
-            Text("Add Speech Bubbles, Arrows & Callout Shapes", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+            Text("One-Tap Comic Bubbles", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                com.example.data.local.BubblePresetCatalog.comicBubbles.forEach { preset ->
+                    BubblePresetCard(
+                        preset = preset,
+                        testTag = "bubble_preset_${preset.id}",
+                        onClick = { viewModel.addBubblePreset(preset) }
+                    )
+                }
+            }
+        }
+        item {
+            Text("Quick Callout Badges (1-Tap)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                com.example.data.local.BubblePresetCatalog.quickCallouts.forEach { preset ->
+                    BubblePresetCard(
+                        preset = preset,
+                        testTag = "callout_preset_${preset.id}",
+                        onClick = { viewModel.addBubblePreset(preset) }
+                    )
+                }
+            }
+        }
+        item {
+            Text("Quick Reaction Stamps", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                reactionStamps.forEach { stamp ->
+                    val bgColor = Color(stamp.primaryColorHex.toInt())
+                    val fgColor = Color(stamp.secondaryColorHex.toInt())
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = bgColor,
+                        border = BorderStroke(1.5.dp, fgColor.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { viewModel.addQuickReactionStamp(stamp.id, stamp.name) }
+                            .testTag("quick_reaction_stamp_${stamp.id}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = stamp.glyphOrTag,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                                color = fgColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            Text("Add Speech Bubbles, Arrows & Callout Shapes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 ShapeKind.entries.forEach { kind ->
                     FilterChip(
@@ -638,11 +1110,43 @@ internal fun ShapeToolPanel(state: ImageEditorUiState, viewModel: ImageEditorVie
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth().testTag("shape_label_input")
                 )
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.copySelectedShapeStyle() },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Copy Style", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("shape_copy_style_btn")
+                    )
+                    if (state.copiedShapeStyle != null) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.pasteShapeStyleToSelected() },
+                            leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Paste Style", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("shape_paste_style_btn")
+                        )
+                    }
+                }
+            }
+            item {
+                Text("Restyle Selected (keeps text)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    com.example.data.local.BubblePresetCatalog.comicBubbles.forEach { preset ->
+                        FilterChip(
+                            selected = selShape.kind == preset.kind && selShape.fillColorHex == preset.fillColorHex,
+                            onClick = { viewModel.applyBubblePresetToSelected(preset) },
+                            label = { Text(preset.title) },
+                            modifier = Modifier.testTag("bubble_restyle_${preset.id}")
+                        )
+                    }
+                }
             }
             if (selShape.kind == ShapeKind.SPEECH_ROUND || selShape.kind == ShapeKind.SPEECH_THOUGHT) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Tail:", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                        Text("Tail:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                         BubbleTailDir.entries.forEach { dir ->
                             FilterChip(
                                 selected = selShape.tailDir == dir,
@@ -654,30 +1158,178 @@ internal fun ShapeToolPanel(state: ImageEditorUiState, viewModel: ImageEditorVie
                 }
             }
             item {
-                Text("Fill Color", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                Text("Fill Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 ColorSwatchRow(
                     selectedHex = selShape.fillColorHex,
                     onSelect = { hex -> viewModel.updateSelectedShape(recordUndo = true) { it.copy(fillColorHex = hex) } },
-                    dotSize = 26
+                    dotSize = 26,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.SHAPE_FILL) }
                 )
-                Text("Outline & Text Color", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                Text("Outline Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 ColorSwatchRow(
                     selectedHex = selShape.strokeColorHex,
                     onSelect = { hex -> viewModel.updateSelectedShape(recordUndo = true) { it.copy(strokeColorHex = hex) } },
-                    dotSize = 26
+                    dotSize = 26,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.SHAPE_STROKE) }
+                )
+                if (selShape.labelText.isNotBlank()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Bubble Text Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        if (android.graphics.Color.alpha(selShape.labelColorHex.toInt()) > 0) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { viewModel.updateSelectedShape(recordUndo = true) { it.copy(labelColorHex = 0L) } },
+                                label = { Text("Auto") }
+                            )
+                        }
+                    }
+                    ColorSwatchRow(
+                        selectedHex = if (android.graphics.Color.alpha(selShape.labelColorHex.toInt()) > 0) selShape.labelColorHex else selShape.strokeColorHex,
+                        onSelect = { hex -> viewModel.updateSelectedShape(recordUndo = true) { it.copy(labelColorHex = hex) } },
+                        dotSize = 26,
+                        recentColors = state.recentColors,
+                        onRecordRecent = { viewModel.recordRecentColor(it) },
+                        onClearRecents = { viewModel.clearRecentColors() },
+                        onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.SHAPE_LABEL) }
+                    )
+                    if (fonts.isNotEmpty()) {
+                        Text("Bubble Font", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                            fonts.forEach { f ->
+                                FilterChip(
+                                    selected = selShape.labelFontId == f.id,
+                                    onClick = { viewModel.updateSelectedShape(recordUndo = true) { it.copy(labelFontId = f.id) } },
+                                    label = { Text(f.displayName) }
+                                )
+                            }
+                        }
+                    }
+                }
+                Text("Width: ${(selShape.widthFraction * 100).toInt()}% • Height: ${(selShape.heightFraction * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(
+                    value = selShape.widthFraction.coerceIn(0.16f, 0.92f),
+                    onValueChange = { v -> viewModel.updateSelectedShape { it.copy(widthFraction = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0.16f..0.92f,
+                    defaultValue = 0.36f,
+                    resetEpsilon = 0.01f,
+                    resetTestTag = "shape_width_reset"
+                )
+                UndoableSlider(
+                    value = selShape.heightFraction.coerceIn(0.08f, 0.55f),
+                    onValueChange = { v -> viewModel.updateSelectedShape { it.copy(heightFraction = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0.08f..0.55f,
+                    defaultValue = 0.18f,
+                    resetEpsilon = 0.01f,
+                    resetTestTag = "shape_height_reset"
                 )
                 Text("Outline Width: ${selShape.strokeWidthPx.toInt()}px", style = MaterialTheme.typography.labelSmall)
                 UndoableSlider(
                     value = selShape.strokeWidthPx,
                     onValueChange = { v -> viewModel.updateSelectedShape { it.copy(strokeWidthPx = v) } },
                     onGestureStart = { viewModel.beginGestureUndo() },
-                    valueRange = 0f..18f
+                    valueRange = 0f..18f,
+                    defaultValue = 6f,
+                    resetEpsilon = 0.5f,
+                    resetTestTag = "shape_outline_reset"
                 )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Opacity: ${(selShape.opacity * 100).toInt()}% • Rotation: ${selShape.rotationDeg.toInt()}°", style = MaterialTheme.typography.labelSmall)
+                    if (kotlin.math.abs(selShape.rotationDeg) >= 1f) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.beginGestureUndo()
+                                viewModel.transformSelectedLayer(rotationDelta = -selShape.rotationDeg)
+                            },
+                            label = { Text("Reset 0°") }
+                        )
+                    }
+                }
+                UndoableSlider(
+                    value = selShape.opacity,
+                    onValueChange = { v -> viewModel.transformSelectedLayer(opacity = v) },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0.15f..1f,
+                    defaultValue = 1f,
+                    resetEpsilon = 0.02f,
+                    resetTestTag = "shape_opacity_reset"
+                )
+                UndoableSlider(
+                    value = selShape.rotationDeg.coerceIn(-180f, 180f),
+                    onValueChange = { target -> viewModel.transformSelectedLayer(rotationDelta = target - selShape.rotationDeg) },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = -180f..180f,
+                    defaultValue = 0f,
+                    resetEpsilon = 0.5f,
+                    resetTestTag = "shape_rotation_reset"
+                )
+            }
+            item {
+                NudgeControlRow(viewModel = viewModel)
             }
         } else {
             item {
-                Text("Tap a shape above to place it, then tap it on canvas to edit its text, colors & tail.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Tap a comic bubble, callout badge, or stamp above to place it instantly, then edit its text, colors, size & tail.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+        }
+    }
+}
+
+@Composable
+private fun BubblePresetCard(
+    preset: com.example.data.local.BubblePreset,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val fill = Color(preset.fillColorHex.toInt())
+    val stroke = Color(preset.strokeColorHex.toInt())
+    val textColor = if (android.graphics.Color.alpha(preset.labelColorHex.toInt()) > 0) {
+        Color(preset.labelColorHex.toInt())
+    } else {
+        stroke
+    }
+    val cornerRadius = when (preset.kind) {
+        ShapeKind.RECTANGLE -> 4.dp
+        ShapeKind.SPEECH_THOUGHT -> 22.dp
+        ShapeKind.SPEECH_ROUND -> 16.dp
+        else -> 12.dp
+    }
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = fill,
+        border = BorderStroke(2.dp, stroke),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = preset.labelText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = preset.title,
+                style = MaterialTheme.typography.labelSmall,
+                color = textColor.copy(alpha = 0.72f),
+                maxLines = 1
+            )
         }
     }
 }
@@ -691,10 +1343,192 @@ internal fun PhotoToolPanel(
     onPickOverlayPhoto: () -> Unit,
     onCameraCapture: () -> Unit,
     onOpenCutoutStudio: (String?) -> Unit = {},
-    onInsertCutout: (CutoutItem) -> Unit = {}
+    onInsertCutout: (CutoutItem) -> Unit = {},
+    onPickSlotPhoto: (String) -> Unit = {}
 ) {
     val adj = state.document.baseAdjustments
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val photoSlots = state.document.photoSlots
+    val activeSlot = photoSlots.find { it.id == state.selectedSlotId } ?: photoSlots.firstOrNull()
+    val otherFilledSlot = if (activeSlot != null) {
+        photoSlots.firstOrNull { it.id != activeSlot.id && !it.imagePath.isNullOrBlank() }
+    } else null
+    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (photoSlots.isNotEmpty() && activeSlot != null) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Template Photo Slots (${photoSlots.count { !it.imagePath.isNullOrBlank() }}/${photoSlots.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            photoSlots.forEach { slot ->
+                                val isFilled = !slot.imagePath.isNullOrBlank()
+                                val isSelected = slot.id == activeSlot.id
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { viewModel.selectPhotoSlot(slot.id) },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isFilled) Icons.Rounded.CheckCircle else Icons.Rounded.AddPhotoAlternate,
+                                            contentDescription = null,
+                                            tint = if (isFilled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (isFilled) "${slot.label} •" else slot.label,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("photo_slot_chip_${slot.id}")
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            val isActiveFilled = !activeSlot.imagePath.isNullOrBlank()
+                            Button(
+                                onClick = { onPickSlotPhoto(activeSlot.id) },
+                                modifier = Modifier.weight(1f).testTag("photo_slot_pick_btn"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ElectricCyan,
+                                    contentColor = Color(0xFF06161F)
+                                )
+                            ) {
+                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    if (isActiveFilled) "Replace ${activeSlot.label}" else "Fill ${activeSlot.label}",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isActiveFilled && otherFilledSlot != null) {
+                                IconButton(
+                                    onClick = { viewModel.swapPhotoSlots(activeSlot.id, otherFilledSlot.id) },
+                                    modifier = Modifier.testTag("photo_slot_swap_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SwapHoriz,
+                                        contentDescription = "Swap with ${otherFilledSlot.label}",
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                            if (isActiveFilled) {
+                                IconButton(
+                                    onClick = { viewModel.clearPhotoSlot(activeSlot.id) },
+                                    modifier = Modifier.testTag("photo_slot_clear_btn")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Clear ${activeSlot.label}",
+                                        tint = StudioCoral
+                                    )
+                                }
+                            }
+                        }
+                        if (!activeSlot.imagePath.isNullOrBlank()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Slot Zoom", style = MaterialTheme.typography.labelSmall)
+                                    Text("${"%.2f".format(activeSlot.zoom)}x", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                UndoableSlider(
+                                    value = activeSlot.zoom,
+                                    onValueChange = { viewModel.updatePhotoSlotTransform(activeSlot.id, zoom = it) },
+                                    onGestureStart = { viewModel.beginGestureUndo() },
+                                    valueRange = 1f..3.5f
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Pan X", style = MaterialTheme.typography.labelSmall)
+                                    Text("${(activeSlot.panX * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                UndoableSlider(
+                                    value = activeSlot.panX,
+                                    onValueChange = { viewModel.updatePhotoSlotTransform(activeSlot.id, panX = it) },
+                                    onGestureStart = { viewModel.beginGestureUndo() },
+                                    valueRange = -1f..1f
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Pan Y", style = MaterialTheme.typography.labelSmall)
+                                    Text("${(activeSlot.panY * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                UndoableSlider(
+                                    value = activeSlot.panY,
+                                    onValueChange = { viewModel.updatePhotoSlotTransform(activeSlot.id, panY = it) },
+                                    onGestureStart = { viewModel.beginGestureUndo() },
+                                    valueRange = -1f..1f
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        viewModel.updatePhotoSlotTransform(
+                                            activeSlot.id,
+                                            zoom = 1f,
+                                            panX = 0f,
+                                            panY = 0f,
+                                            recordUndo = true
+                                        )
+                                    },
+                                    label = { Text("Reset Fit", maxLines = 1, softWrap = false) }
+                                )
+                                if (activeSlot.label.contains("Post", ignoreCase = true) ||
+                                    activeSlot.label.contains("Screenshot", ignoreCase = true)
+                                ) {
+                                    Text(
+                                        "Tip: Hide sample text in Layers when using a screenshot.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(onClick = onPickBasePhoto, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet)) {
@@ -726,15 +1560,15 @@ internal fun PhotoToolPanel(
                     modifier = Modifier.weight(1f).testTag("photo_open_cutout_studio_btn"),
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricViolet.copy(alpha = 0.25f))
                 ) {
-                    Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(5.dp))
-                    Text("Cutout / BG", color = ElectricCyan, maxLines = 1)
+                    Text("Cutout / BG", color = MaterialTheme.colorScheme.secondary, maxLines = 1)
                 }
             }
         }
         if (cutouts.isNotEmpty()) {
             item {
-                Text("My Cutouts (tap to insert)", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                Text("My Cutouts (tap to insert)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -766,21 +1600,27 @@ internal fun PhotoToolPanel(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                val hasBasePhoto = !state.document.baseImagePath.isNullOrBlank() || !state.document.baseDrawableName.isNullOrBlank()
+                val cropChipLabel = when {
+                    state.isCropModeActive -> "Cropping..."
+                    !hasBasePhoto && state.selectedImageOverlayLayer != null -> "Crop Overlay"
+                    else -> "Crop Frame"
+                }
                 FilterChip(
                     selected = state.isCropModeActive,
                     onClick = { viewModel.setCropModeActive(!state.isCropModeActive) },
                     leadingIcon = { Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text(if (state.isCropModeActive) "Crop Frame ON" else "Crop Frame") },
+                    label = { Text(cropChipLabel) },
                     modifier = Modifier.testTag("photo_crop_frame_btn")
                 )
-                FilterChip(selected = false, onClick = { viewModel.rotateBase90() }, leadingIcon = { Icon(Icons.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp)) }, label = { Text("Rotate 90°") })
+                FilterChip(selected = false, onClick = { viewModel.rotateBase90() }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp)) }, label = { Text("Rotate 90°") })
                 FilterChip(selected = false, onClick = { viewModel.flipBaseHorizontal() }, leadingIcon = { Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp)) }, label = { Text("Flip H") })
                 FilterChip(selected = false, onClick = { viewModel.flipBaseVertical() }, label = { Text("Flip V") })
                 FilterChip(selected = false, onClick = { viewModel.resetCrop(); viewModel.setCropModeActive(false) }, label = { Text("Reset Crop") })
             }
         }
         item {
-            Text("Quick Crop & Shape Cutout", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+            Text("Quick Crop & Shape Cutout", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 CropMaskShape.entries.forEach { shape ->
                     FilterChip(
@@ -795,7 +1635,73 @@ internal fun PhotoToolPanel(
         val selOverlay = state.selectedImageOverlayLayer
         if (selOverlay != null) {
             item {
-                Text("Selected Overlay: Blend Mode", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                val hasOverlayEdits = selOverlay.brightness != 0f || selOverlay.contrast != 1f ||
+                    selOverlay.saturation != 1f || selOverlay.warmth != 0f ||
+                    selOverlay.blurRadius > 0.2f || selOverlay.filterPreset != ImageFilterPreset.NONE ||
+                    selOverlay.flipHorizontal || selOverlay.flipVertical || selOverlay.maskFeatherPx > 0.5f ||
+                    selOverlay.skewX != 0f || selOverlay.skewY != 0f ||
+                    selOverlay.borderWidthPx > 0.5f || selOverlay.outlineWidthPx > 0.5f ||
+                    selOverlay.opacity < 0.99f ||
+                    selOverlay.maskShape != OverlayMaskShape.ROUNDED_RECT || selOverlay.shadowEnabled
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Selected Overlay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = selOverlay.flipHorizontal,
+                            onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(flipHorizontal = !it.flipHorizontal) } },
+                            label = { Text("Flip H", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("photo_overlay_flip_h")
+                        )
+                        FilterChip(
+                            selected = selOverlay.flipVertical,
+                            onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(flipVertical = !it.flipVertical) } },
+                            label = { Text("Flip V", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("photo_overlay_flip_v")
+                        )
+                        FilterChip(
+                            selected = state.cropTargetLayerId == selOverlay.id,
+                            onClick = { viewModel.startOverlayCrop(selOverlay.id) },
+                            leadingIcon = { Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text("Crop", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("photo_crop_overlay_btn")
+                        )
+                        if (hasOverlayEdits) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.updateSelectedImageOverlay(recordUndo = true) {
+                                    it.copy(
+                                        opacity = 1f,
+                                        brightness = 0f,
+                                        contrast = 1f,
+                                        saturation = 1f,
+                                        warmth = 0f,
+                                        blurRadius = 0f,
+                                        filterPreset = ImageFilterPreset.NONE,
+                                        flipHorizontal = false,
+                                        flipVertical = false,
+                                        maskFeatherPx = 0f,
+                                        skewX = 0f,
+                                        skewY = 0f,
+                                        borderWidthPx = 0f,
+                                        borderColorHex = 0x00000000L,
+                                        outlineWidthPx = 0f,
+                                        outlineColorHex = 0xFFFFFFFFL,
+                                        maskShape = OverlayMaskShape.ROUNDED_RECT,
+                                        shadowEnabled = false,
+                                        shadowColorHex = 0xAA000000L,
+                                        shadowRadiusPx = 14f,
+                                        shadowOffsetY = 6f,
+                                        blendMode = BlendModeOption.NORMAL
+                                    )
+                                }
+                            },
+                            label = { Text("Reset") },
+                            modifier = Modifier.testTag("overlay_reset_btn")
+                        )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     BlendModeOption.entries.forEach { mode ->
                         FilterChip(
@@ -808,15 +1714,186 @@ internal fun PhotoToolPanel(
                 }
             }
             item {
-                Text("Overlay Brightness • Contrast • Corner Radius", style = MaterialTheme.typography.labelSmall)
-                UndoableSlider(value = selOverlay.brightness, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(brightness = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f)
-                UndoableSlider(value = selOverlay.contrast, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(contrast = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.4f..2.0f)
-                UndoableSlider(value = selOverlay.cornerRadiusPx, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(cornerRadiusPx = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..90f)
+                Text("Shape Mask", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    OverlayMaskShape.entries.forEach { shape ->
+                        FilterChip(
+                            selected = selOverlay.maskShape == shape,
+                            onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(maskShape = shape) } },
+                            label = { Text(shape.label) },
+                            modifier = Modifier.testTag("overlay_mask_${shape.name.lowercase()}")
+                        )
+                    }
+                }
             }
             item {
-                Text("Overlay Perspective Skew (X / Y)", style = MaterialTheme.typography.labelSmall)
-                UndoableSlider(value = selOverlay.skewX, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(skewX = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f)
-                UndoableSlider(value = selOverlay.skewY, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(skewY = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.4f..0.4f)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Overlay Drop Shadow", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                    FilterChip(
+                        selected = selOverlay.shadowEnabled,
+                        onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(shadowEnabled = !it.shadowEnabled) } },
+                        label = { Text(if (selOverlay.shadowEnabled) "Shadow ON" else "Shadow OFF") },
+                        modifier = Modifier.testTag("overlay_shadow_toggle")
+                    )
+                }
+                if (selOverlay.shadowEnabled) {
+                    Text("Shadow Blur: ${selOverlay.shadowRadiusPx.toInt()}px • Y Offset: ${selOverlay.shadowOffsetY.toInt()}px", style = MaterialTheme.typography.labelSmall)
+                    UndoableSlider(
+                        value = selOverlay.shadowRadiusPx,
+                        onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(shadowRadiusPx = v) } },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = 4f..36f,
+                        defaultValue = 14f,
+                        resetTestTag = "overlay_reset_shadow_blur"
+                    )
+                    UndoableSlider(
+                        value = selOverlay.shadowOffsetY,
+                        onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(shadowOffsetY = v) } },
+                        onGestureStart = { viewModel.beginGestureUndo() },
+                        valueRange = 0f..24f,
+                        defaultValue = 6f,
+                        resetTestTag = "overlay_reset_shadow_y"
+                    )
+                    ColorSwatchRow(
+                        selectedHex = selOverlay.shadowColorHex,
+                        onSelect = { hex -> viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(shadowColorHex = (0xAAL shl 24) or (hex and 0x00FFFFFFL)) } },
+                        dotSize = 26,
+                        recentColors = state.recentColors,
+                        onRecordRecent = { viewModel.recordRecentColor(it) },
+                        onClearRecents = { viewModel.clearRecentColors() },
+                        onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.OVERLAY_SHADOW) }
+                    )
+                }
+            }
+            item {
+                Text("Cutout Sticker Outline: ${selOverlay.outlineWidthPx.toInt()}px", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    FilterChip(
+                        selected = selOverlay.outlineWidthPx < 0.5f,
+                        onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineWidthPx = 0f) } },
+                        label = { Text("Off", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("overlay_outline_off")
+                    )
+                    FilterChip(
+                        selected = selOverlay.outlineWidthPx > 0.5f && (selOverlay.outlineColorHex and 0x00FFFFFFL) == 0xFFFFFFL,
+                        onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineWidthPx = if (it.outlineWidthPx < 1f) 10f else it.outlineWidthPx, outlineColorHex = 0xFFFFFFFFL) } },
+                        label = { Text("White", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("overlay_outline_white")
+                    )
+                    FilterChip(
+                        selected = selOverlay.outlineWidthPx > 0.5f && (selOverlay.outlineColorHex and 0x00FFFFFFL) == 0xFFE02AL,
+                        onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineWidthPx = if (it.outlineWidthPx < 1f) 10f else it.outlineWidthPx, outlineColorHex = 0xFFFFE02AL) } },
+                        label = { Text("Gold", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("overlay_outline_gold")
+                    )
+                    FilterChip(
+                        selected = selOverlay.outlineWidthPx > 0.5f && (selOverlay.outlineColorHex and 0x00FFFFFFL) == 0x00D2FFL,
+                        onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineWidthPx = if (it.outlineWidthPx < 1f) 10f else it.outlineWidthPx, outlineColorHex = 0xFF00D2FFL) } },
+                        label = { Text("Neon", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("overlay_outline_neon")
+                    )
+                }
+                UndoableSlider(
+                    value = selOverlay.outlineWidthPx,
+                    onValueChange = { ow ->
+                        viewModel.updateSelectedImageOverlay {
+                            val nextColor = if (ow > 0.5f && android.graphics.Color.alpha(it.outlineColorHex.toInt()) == 0) 0xFFFFFFFFL else it.outlineColorHex
+                            it.copy(outlineWidthPx = ow, outlineColorHex = nextColor)
+                        }
+                    },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..24f,
+                    defaultValue = 0f,
+                    resetEpsilon = 0.5f,
+                    resetTestTag = "overlay_outline_width_reset"
+                )
+                if (selOverlay.outlineWidthPx > 0.5f) {
+                    ColorSwatchRow(
+                        selectedHex = selOverlay.outlineColorHex,
+                        onSelect = { hex -> viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineColorHex = hex) } },
+                        dotSize = 26,
+                        recentColors = state.recentColors,
+                        onRecordRecent = { viewModel.recordRecentColor(it) },
+                        onClearRecents = { viewModel.clearRecentColors() },
+                        onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.OVERLAY_OUTLINE) }
+                    )
+                }
+            }
+            item {
+                Text("Overlay Border Width: ${selOverlay.borderWidthPx.toInt()}px", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                UndoableSlider(
+                    value = selOverlay.borderWidthPx,
+                    onValueChange = { bw ->
+                        viewModel.updateSelectedImageOverlay {
+                            val nextColor = if (bw > 0.5f && android.graphics.Color.alpha(it.borderColorHex.toInt()) == 0) 0xFFFFFFFFL else it.borderColorHex
+                            it.copy(borderWidthPx = bw, borderColorHex = nextColor)
+                        }
+                    },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..28f,
+                    defaultValue = 0f,
+                    resetEpsilon = 0.5f,
+                    resetTestTag = "overlay_border_width_reset"
+                )
+                if (selOverlay.borderWidthPx > 0.5f) {
+                    ColorSwatchRow(
+                        selectedHex = selOverlay.borderColorHex,
+                        onSelect = { hex -> viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(borderColorHex = hex) } },
+                        dotSize = 26,
+                        recentColors = state.recentColors,
+                        onRecordRecent = { viewModel.recordRecentColor(it) },
+                        onClearRecents = { viewModel.clearRecentColors() },
+                        onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.OVERLAY_BORDER) }
+                    )
+                }
+            }
+            item {
+                Text("Mask Feather: ${selOverlay.maskFeatherPx.toInt()}px", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                UndoableSlider(
+                    value = selOverlay.maskFeatherPx,
+                    onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(maskFeatherPx = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..36f,
+                    defaultValue = 0f,
+                    resetTestTag = "overlay_reset_feather"
+                )
+            }
+            item {
+                Text("Overlay Filter Preset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    ImageFilterPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = selOverlay.filterPreset == preset,
+                            onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(filterPreset = preset) } },
+                            label = { Text(preset.label, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("overlay_filter_${preset.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+            item {
+                Text("Opacity: ${(selOverlay.opacity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.opacity, onValueChange = { v -> viewModel.transformSelectedLayer(opacity = v) }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.1f..1f, defaultValue = 1f, resetTestTag = "overlay_reset_opacity")
+                Text("Brightness: ${(selOverlay.brightness * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.brightness, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(brightness = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f, defaultValue = 0f, resetTestTag = "overlay_reset_brightness")
+                Text("Contrast: ${"%.2f".format(selOverlay.contrast)}×", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.contrast, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(contrast = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.4f..2.0f, defaultValue = 1f, resetTestTag = "overlay_reset_contrast")
+                Text("Saturation: ${(selOverlay.saturation * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.saturation, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(saturation = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..2.0f, defaultValue = 1f, resetTestTag = "overlay_reset_saturation")
+                val owPct = (selOverlay.warmth * 100).toInt()
+                Text("Warmth: ${if (owPct > 0) "+$owPct" else "$owPct"}", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.warmth, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(warmth = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -1f..1f, defaultValue = 0f, resetTestTag = "overlay_reset_warmth")
+                Text("Blur: ${selOverlay.blurRadius.toInt()}px", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.blurRadius, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(blurRadius = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..20f, defaultValue = 0f, resetTestTag = "overlay_reset_blur")
+                if (selOverlay.maskShape == OverlayMaskShape.ROUNDED_RECT) {
+                    Text("Corner Radius: ${selOverlay.cornerRadiusPx.toInt()}px", style = MaterialTheme.typography.labelSmall)
+                    UndoableSlider(value = selOverlay.cornerRadiusPx, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(cornerRadiusPx = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..90f, defaultValue = 16f, resetTestTag = "overlay_reset_corner")
+                }
+            }
+            item {
+                Text("Overlay Perspective Skew (X: ${"%.2f".format(selOverlay.skewX)}, Y: ${"%.2f".format(selOverlay.skewY)})", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(value = selOverlay.skewX, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(skewX = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f, defaultValue = 0f, resetTestTag = "overlay_reset_skew_x")
+                UndoableSlider(value = selOverlay.skewY, onValueChange = { v -> viewModel.updateSelectedImageOverlay { it.copy(skewY = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.4f..0.4f, defaultValue = 0f, resetTestTag = "overlay_reset_skew_y")
             }
             item {
                 NudgeControlRow(viewModel = viewModel)
@@ -827,58 +1904,312 @@ internal fun PhotoToolPanel(
 
 @Composable
 private fun NudgeControlRow(viewModel: ImageEditorViewModel) {
-    val step = 0.008f
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text("Nudge:", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
-        IconButton(onClick = { viewModel.nudgeSelectedLayer(-step, 0f) }) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Nudge left", modifier = Modifier.size(18.dp))
+    val hapticView = LocalView.current
+    var coarseStep by remember { mutableStateOf(false) }
+    val step = if (coarseStep) 0.01f else 0.001f
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text("Nudge:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            FilterChip(
+                selected = coarseStep,
+                onClick = { StudioHaptics.tick(hapticView); coarseStep = !coarseStep },
+                label = { Text(if (coarseStep) "10px" else "1px", maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("layer_nudge_step_toggle")
+            )
+            IconButton(onClick = { StudioHaptics.tick(hapticView); viewModel.nudgeSelectedLayer(-step, 0f) }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Nudge left", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = { StudioHaptics.tick(hapticView); viewModel.nudgeSelectedLayer(0f, -step) }) {
+                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Nudge up", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = { StudioHaptics.tick(hapticView); viewModel.nudgeSelectedLayer(0f, step) }) {
+                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Nudge down", modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = { StudioHaptics.tick(hapticView); viewModel.nudgeSelectedLayer(step, 0f) }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Nudge right", modifier = Modifier.size(18.dp))
+            }
+            FilterChip(
+                selected = false,
+                onClick = { StudioHaptics.snap(hapticView); viewModel.alignSelectedLayerToCanvas(targetX = 0.5f, targetY = 0.5f) },
+                leadingIcon = { Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text("Center") },
+                modifier = Modifier.testTag("layer_nudge_center_btn")
+            )
         }
-        IconButton(onClick = { viewModel.nudgeSelectedLayer(0f, -step) }) {
-            Icon(Icons.Rounded.ArrowUpward, contentDescription = "Nudge up", modifier = Modifier.size(18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Align:", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            FilterChip(selected = false, onClick = { viewModel.alignSelectedLayerToCanvas(targetX = 0.16f) }, label = { Text("Left") }, modifier = Modifier.testTag("layer_align_left"))
+            FilterChip(selected = false, onClick = { viewModel.alignSelectedLayerToCanvas(targetX = 0.5f) }, label = { Text("Center H") }, modifier = Modifier.testTag("layer_align_ch"))
+            FilterChip(selected = false, onClick = { viewModel.alignSelectedLayerToCanvas(targetX = 0.84f) }, label = { Text("Right") }, modifier = Modifier.testTag("layer_align_right"))
+            FilterChip(selected = false, onClick = { viewModel.alignSelectedLayerToCanvas(targetY = 0.14f) }, label = { Text("Top") }, modifier = Modifier.testTag("layer_align_top"))
+            FilterChip(selected = false, onClick = { viewModel.alignSelectedLayerToCanvas(targetY = 0.5f) }, label = { Text("Center V") }, modifier = Modifier.testTag("layer_align_cv"))
+            FilterChip(selected = false, onClick = { viewModel.alignSelectedLayerToCanvas(targetY = 0.86f) }, label = { Text("Bottom") }, modifier = Modifier.testTag("layer_align_bottom"))
         }
-        IconButton(onClick = { viewModel.nudgeSelectedLayer(0f, step) }) {
-            Icon(Icons.Rounded.ArrowDownward, contentDescription = "Nudge down", modifier = Modifier.size(18.dp))
-        }
-        IconButton(onClick = { viewModel.nudgeSelectedLayer(step, 0f) }) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Nudge right", modifier = Modifier.size(18.dp))
-        }
-        FilterChip(
-            selected = false,
-            onClick = {
-                val cur = viewModel.uiState.value.selectedLayer ?: return@FilterChip
-                viewModel.nudgeSelectedLayer(0.5f - cur.x, 0.5f - cur.y)
-            },
-            leadingIcon = { Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp)) },
-            label = { Text("Center") },
-            modifier = Modifier.testTag("layer_nudge_center_btn")
-        )
     }
 }
 
 @Composable
-internal fun AdjustToolPanel(state: ImageEditorUiState, viewModel: ImageEditorViewModel) {
+internal fun AdjustToolPanel(
+    state: ImageEditorUiState,
+    viewModel: ImageEditorViewModel,
+    filterThumbnails: Map<ImageFilterPreset, ImageBitmap> = emptyMap()
+) {
     val adj = state.document.baseAdjustments
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val isModified = adj.filterPreset != ImageFilterPreset.NONE ||
+        adj.filterStrength < 0.99f ||
+        adj.brightness != 0f || adj.contrast != 1f || adj.saturation != 1f ||
+        adj.warmth != 0f || adj.tint != 0f || adj.highlights != 0f || adj.shadows != 0f ||
+        adj.sharpen > 0.01f || adj.fade > 0.01f ||
+        adj.vignette > 0.01f || adj.grain > 0.01f ||
+        adj.blurRadius > 0.1f || adj.scrimMode != GradientScrimMode.NONE
+    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Live Filters", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                if (isModified) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            viewModel.beginGestureUndo()
+                            viewModel.updateAdjustments {
+                                it.copy(
+                                    filterPreset = ImageFilterPreset.NONE,
+                                    filterStrength = 1f,
+                                    brightness = 0f,
+                                    contrast = 1f,
+                                    saturation = 1f,
+                                    warmth = 0f,
+                                    tint = 0f,
+                                    highlights = 0f,
+                                    shadows = 0f,
+                                    sharpen = 0f,
+                                    fade = 0f,
+                                    vignette = 0f,
+                                    grain = 0f,
+                                    blurRadius = 0f,
+                                    scrimMode = GradientScrimMode.NONE,
+                                    scrimIntensity = 0.65f,
+                                    scrimColorHex = 0xFF000000L
+                                )
+                            }
+                        },
+                        label = { Text("Reset All") },
+                        modifier = Modifier.testTag("adjust_reset_all_btn")
+                    )
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 ImageFilterPreset.entries.forEach { preset ->
-                    FilterChip(selected = adj.filterPreset == preset, onClick = { viewModel.setFilterPreset(preset) }, label = { Text(preset.label) })
+                    val isSelected = adj.filterPreset == preset
+                    val thumb = filterThumbnails[preset]
+                    Surface(
+                        onClick = { viewModel.setFilterPreset(preset) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isSelected) ElectricViolet.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .width(68.dp)
+                            .testTag("adjust_filter_${preset.name.lowercase()}")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (thumb != null) {
+                                    Image(
+                                        bitmap = thumb,
+                                        contentDescription = "${preset.label} filter preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    val fallbackColor = when (preset) {
+                                        ImageFilterPreset.NONE -> Color(0xFF39425A)
+                                        ImageFilterPreset.GRAYSCALE -> Color(0xFF6B7280)
+                                        ImageFilterPreset.WARM -> Color(0xFFB4693E)
+                                        ImageFilterPreset.COOL -> Color(0xFF3B76A8)
+                                        ImageFilterPreset.DRAMATIC -> Color(0xFF282038)
+                                        ImageFilterPreset.VINTAGE -> Color(0xFF8C7355)
+                                        ImageFilterPreset.VIVID -> Color(0xFF7B4DFF)
+                                        ImageFilterPreset.NOIR -> Color(0xFF14161D)
+                                        ImageFilterPreset.DEEP_FRIED -> Color(0xFFD9531E)
+                                        ImageFilterPreset.RED_RAGE -> Color(0xFFB91C1C)
+                                        ImageFilterPreset.TEAL_ORANGE -> Color(0xFF0E7490)
+                                        ImageFilterPreset.SEPIA_GOLD -> Color(0xFF8B6A3E)
+                                        ImageFilterPreset.INVERT -> Color(0xFF4F46E5)
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize().background(fallbackColor))
+                                }
+                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = preset.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
+            }
+            if (adj.filterPreset != ImageFilterPreset.NONE) {
+                Spacer(Modifier.height(6.dp))
+                Text("Filter Strength: ${(adj.filterStrength * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                UndoableSlider(
+                    value = adj.filterStrength,
+                    onValueChange = { v -> viewModel.updateAdjustments { it.copy(filterStrength = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..1f,
+                    defaultValue = 1f,
+                    resetTestTag = "adjust_reset_filter_strength"
+                )
             }
         }
         item {
-            Text("Brightness", style = MaterialTheme.typography.labelSmall)
-            UndoableSlider(value = adj.brightness, onValueChange = { v -> viewModel.updateAdjustments { it.copy(brightness = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f)
-            Text("Contrast", style = MaterialTheme.typography.labelSmall)
-            UndoableSlider(value = adj.contrast, onValueChange = { v -> viewModel.updateAdjustments { it.copy(contrast = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.4f..2.0f)
-            Text("Saturation", style = MaterialTheme.typography.labelSmall)
-            UndoableSlider(value = adj.saturation, onValueChange = { v -> viewModel.updateAdjustments { it.copy(saturation = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..2.0f)
-            Text("Blur", style = MaterialTheme.typography.labelSmall)
-            UndoableSlider(value = adj.blurRadius, onValueChange = { v -> viewModel.updateAdjustments { it.copy(blurRadius = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..20f)
+            Text("Quick Meme Looks (1-Tap)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments {
+                            it.copy(filterPreset = ImageFilterPreset.NONE, filterStrength = 1f, brightness = 0.03f, contrast = 1.14f, saturation = 1.18f, warmth = 0.06f, sharpen = 0.25f)
+                        }
+                    },
+                    label = { Text("Auto Pop", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_look_auto_pop")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments {
+                            it.copy(filterPreset = ImageFilterPreset.TEAL_ORANGE, filterStrength = 0.8f, contrast = 1.12f, fade = 0.22f, vignette = 0.38f, scrimMode = GradientScrimMode.BOTTOM, scrimIntensity = 0.48f)
+                        }
+                    },
+                    label = { Text("Cinema Fade", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_look_cinema")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments {
+                            it.copy(filterPreset = ImageFilterPreset.RED_RAGE, filterStrength = 1f, contrast = 1.28f, vignette = 0.55f, grain = 0.25f)
+                        }
+                    },
+                    label = { Text("Triggered", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_look_triggered")
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments {
+                            it.copy(filterPreset = ImageFilterPreset.DEEP_FRIED, filterStrength = 1f, contrast = 1.35f, saturation = 1.55f, sharpen = 0.8f, grain = 0.40f)
+                        }
+                    },
+                    label = { Text("Deep Fried", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_look_deep_fried")
+                )
+            }
+        }
+        item {
+            Text("Color & Tone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            val bPct = (adj.brightness * 100).toInt()
+            Text("Brightness: ${if (bPct > 0) "+$bPct" else "$bPct"}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.brightness, onValueChange = { v -> viewModel.updateAdjustments { it.copy(brightness = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -0.6f..0.6f, defaultValue = 0f, resetTestTag = "adjust_reset_brightness")
+            Text("Contrast: ${"%.2f".format(adj.contrast)}×", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.contrast, onValueChange = { v -> viewModel.updateAdjustments { it.copy(contrast = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0.4f..2.0f, defaultValue = 1f, resetTestTag = "adjust_reset_contrast")
+            Text("Saturation: ${(adj.saturation * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.saturation, onValueChange = { v -> viewModel.updateAdjustments { it.copy(saturation = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..2.0f, defaultValue = 1f, resetTestTag = "adjust_reset_saturation")
+            val hlPct = (adj.highlights * 100).toInt()
+            Text("Highlights: ${if (hlPct > 0) "+$hlPct" else "$hlPct"}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.highlights, onValueChange = { v -> viewModel.updateAdjustments { it.copy(highlights = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -1f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_highlights")
+            val shPct = (adj.shadows * 100).toInt()
+            Text("Shadows: ${if (shPct > 0) "+$shPct" else "$shPct"}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.shadows, onValueChange = { v -> viewModel.updateAdjustments { it.copy(shadows = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -1f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_shadows")
+            val wVal = (adj.warmth * 100).toInt()
+            Text("Warmth: ${if (wVal > 0) "+$wVal" else "$wVal"}", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.warmth, onValueChange = { v -> viewModel.updateAdjustments { it.copy(warmth = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -1f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_warmth")
+            val tVal = (adj.tint * 100).toInt()
+            Text("Tint (Green ↔ Magenta): ${if (tVal > 0) "+$tVal" else "$tVal"}", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.tint, onValueChange = { v -> viewModel.updateAdjustments { it.copy(tint = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = -1f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_tint")
+        }
+        item {
+            Text("Detail & Finish", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Text("Sharpen / Clarity: ${(adj.sharpen * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.sharpen, onValueChange = { v -> viewModel.updateAdjustments { it.copy(sharpen = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_sharpen")
+            Text("Fade (Matte Lift): ${(adj.fade * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.fade, onValueChange = { v -> viewModel.updateAdjustments { it.copy(fade = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_fade")
+            Text("Vignette: ${(adj.vignette * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.vignette, onValueChange = { v -> viewModel.updateAdjustments { it.copy(vignette = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_vignette")
+            Text("Film Grain: ${(adj.grain * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.grain, onValueChange = { v -> viewModel.updateAdjustments { it.copy(grain = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..1f, defaultValue = 0f, resetTestTag = "adjust_reset_grain")
+            Text("Blur: ${adj.blurRadius.toInt()}px", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(value = adj.blurRadius, onValueChange = { v -> viewModel.updateAdjustments { it.copy(blurRadius = v) } }, onGestureStart = { viewModel.beginGestureUndo() }, valueRange = 0f..20f, defaultValue = 0f, resetTestTag = "adjust_reset_blur")
+        }
+        item {
+            Text("Gradient Fade Scrim (Readability)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                GradientScrimMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = adj.scrimMode == mode,
+                        onClick = {
+                            viewModel.beginGestureUndo()
+                            viewModel.updateAdjustments { it.copy(scrimMode = mode) }
+                        },
+                        label = { Text(mode.label) },
+                        modifier = Modifier.testTag("adjust_scrim_${mode.name.lowercase()}")
+                    )
+                }
+            }
+            if (adj.scrimMode != GradientScrimMode.NONE) {
+                Text("Scrim Strength: ${(adj.scrimIntensity * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(
+                    value = adj.scrimIntensity,
+                    onValueChange = { v -> viewModel.updateAdjustments { it.copy(scrimIntensity = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0.1f..1f,
+                    defaultValue = 0.65f,
+                    resetTestTag = "adjust_reset_scrim_strength"
+                )
+                Text("Scrim Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                ColorSwatchRow(
+                    selectedHex = adj.scrimColorHex,
+                    onSelect = { hex ->
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments { it.copy(scrimColorHex = hex) }
+                    },
+                    dotSize = 26,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.SCRIM) }
+                )
+            }
         }
     }
 }
@@ -888,21 +2219,78 @@ private fun UndoableSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     onGestureStart: () -> Unit,
-    valueRange: ClosedFloatingPointRange<Float>
+    valueRange: ClosedFloatingPointRange<Float>,
+    defaultValue: Float? = null,
+    resetEpsilon: Float = 0.01f,
+    resetTestTag: String? = null
 ) {
     var started by remember { mutableStateOf(false) }
-    Slider(
-        value = value,
-        onValueChange = { next ->
-            if (!started) {
-                started = true
-                onGestureStart()
+    if (defaultValue == null) {
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            onValueChange = { next ->
+                if (!started) {
+                    started = true
+                    onGestureStart()
+                }
+                onValueChange(next)
+            },
+            onValueChangeFinished = { started = false },
+            valueRange = valueRange
+        )
+    } else {
+        val view = LocalView.current
+        val isModified = kotlin.math.abs(value - defaultValue) > resetEpsilon
+        val resetTint by animateColorAsState(
+            targetValue = if (isModified) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+            animationSpec = tween(160),
+            label = "undoable_slider_reset_tint"
+        )
+        val resetScale by animateFloatAsState(
+            targetValue = if (isModified) 1f else 0.86f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+            label = "undoable_slider_reset_scale"
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Slider(
+                value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                onValueChange = { next ->
+                    if (!started) {
+                        started = true
+                        onGestureStart()
+                    }
+                    onValueChange(next)
+                },
+                onValueChangeFinished = { started = false },
+                valueRange = valueRange,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = {
+                    StudioHaptics.tick(view)
+                    onGestureStart()
+                    onValueChange(defaultValue)
+                },
+                enabled = isModified,
+                modifier = if (resetTestTag != null) Modifier.testTag(resetTestTag) else Modifier
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = "Reset value",
+                    tint = resetTint,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer {
+                            scaleX = resetScale
+                            scaleY = resetScale
+                        }
+                )
             }
-            onValueChange(next)
-        },
-        onValueChangeFinished = { started = false },
-        valueRange = valueRange
-    )
+        }
+    }
 }
 
 @Composable
@@ -911,9 +2299,9 @@ internal fun CanvasToolPanel(
     viewModel: ImageEditorViewModel,
     onRequestSaveTemplate: () -> Unit
 ) {
-    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
-            Text("Canvas Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
+            Text("Canvas Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 CanvasPresets.all.forEach { preset ->
                     FilterChip(
@@ -925,22 +2313,200 @@ internal fun CanvasToolPanel(
             }
         }
         item {
-            Text("Background Style & Color", style = MaterialTheme.typography.labelMedium, color = ElectricCyan)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Composition Grid & Smart Snap", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                com.example.core.rendering.CompositionGridMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = state.gridMode == mode,
+                        onClick = { viewModel.setGridMode(mode) },
+                        label = { Text(if (mode == com.example.core.rendering.CompositionGridMode.OFF) "Grid Off" else mode.label, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("canvas_grid_${mode.name.lowercase()}")
+                    )
+                }
+                FilterChip(
+                    selected = state.snapEnabled,
+                    onClick = { viewModel.toggleSnapEnabled() },
+                    label = { Text(if (state.snapEnabled) "Snap ON" else "Snap OFF", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("canvas_snap_toggle")
+                )
+            }
+        }
+        item {
+            val isGradient = state.document.backgroundStyle == BackgroundStyle.GRADIENT_LINEAR ||
+                state.document.backgroundStyle == BackgroundStyle.GRADIENT_RADIAL
+            Text("Background Style & Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                 BackgroundStyle.entries.forEach { style ->
+                    val label = when (style) {
+                        BackgroundStyle.SOLID -> "Solid"
+                        BackgroundStyle.GRADIENT_LINEAR -> "Linear"
+                        BackgroundStyle.GRADIENT_RADIAL -> "Radial"
+                        BackgroundStyle.CHECKERBOARD -> "Checker"
+                    }
                     FilterChip(
                         selected = state.document.backgroundStyle == style,
                         onClick = { viewModel.setBackground(style, state.document.backgroundColorHex, state.document.backgroundEndColorHex) },
-                        label = { Text(style.name.take(5)) }
+                        label = { Text(label) },
+                        modifier = Modifier.testTag("canvas_bg_${style.name.lowercase()}")
                     )
                 }
             }
+            if (state.document.backgroundStyle != BackgroundStyle.CHECKERBOARD) {
+                Spacer(Modifier.height(4.dp))
+                Text(if (isGradient) "Start Color" else "Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ColorSwatchRow(
+                    selectedHex = state.document.backgroundColorHex,
+                    onSelect = { hex -> viewModel.setBackground(state.document.backgroundStyle, hex, state.document.backgroundEndColorHex) },
+                    dotSize = 30,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.BG_START) }
+                )
+            }
+            if (isGradient) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Gradient End Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            viewModel.setBackground(
+                                state.document.backgroundStyle,
+                                state.document.backgroundEndColorHex,
+                                state.document.backgroundColorHex
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = "Swap gradient colors", modifier = Modifier.size(16.dp)) },
+                        label = { Text("Swap", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("canvas_bg_swap")
+                    )
+                }
+                ColorSwatchRow(
+                    selectedHex = state.document.backgroundEndColorHex,
+                    onSelect = { hex -> viewModel.setBackground(state.document.backgroundStyle, state.document.backgroundColorHex, hex) },
+                    dotSize = 30,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.BG_END) }
+                )
+            }
             Spacer(Modifier.height(6.dp))
-            ColorSwatchRow(
-                selectedHex = state.document.backgroundColorHex,
-                onSelect = { hex -> viewModel.setBackground(state.document.backgroundStyle, hex, state.document.backgroundEndColorHex) },
-                dotSize = 32
+            Text("Quick Studio Backgrounds (1-Tap)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                canvasBackgroundPresets.forEach { bg ->
+                    val isSelected = state.document.backgroundStyle == bg.style &&
+                        (state.document.backgroundColorHex and 0x00FFFFFFL) == (bg.startHex and 0x00FFFFFFL) &&
+                        (bg.style == BackgroundStyle.SOLID || (state.document.backgroundEndColorHex and 0x00FFFFFFL) == (bg.endHex and 0x00FFFFFFL))
+                    val swatchBrush = if (bg.style == BackgroundStyle.SOLID) {
+                        androidx.compose.ui.graphics.SolidColor(Color(bg.startHex.toInt()))
+                    } else {
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(Color(bg.startHex.toInt()), Color(bg.endHex.toInt()))
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(
+                            if (isSelected) 2.5.dp else 1.dp,
+                            if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { viewModel.setBackground(bg.style, bg.startHex, bg.endHex) }
+                            .testTag("canvas_bg_preset_${bg.id}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .background(swatchBrush)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = bg.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                color = Color(bg.labelColorHex.toInt()),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            val doc = state.document
+            val barActive = doc.headerBarHeightFraction > 0.005f
+            Text("Classic Top Caption Bar & Outer Frame", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FilterChip(
+                    selected = !barActive,
+                    onClick = { viewModel.applyClassicCaptionBar(null) },
+                    label = { Text("No Bar") },
+                    modifier = Modifier.testTag("canvas_bar_off")
+                )
+                FilterChip(
+                    selected = barActive && (doc.headerBarColorHex and 0x00FFFFFFL) == 0xFFFFFFL,
+                    onClick = { viewModel.applyClassicCaptionBar(0xFFFFFFFFL) },
+                    label = { Text("White Bar") },
+                    modifier = Modifier.testTag("canvas_bar_white")
+                )
+                FilterChip(
+                    selected = barActive && (doc.headerBarColorHex and 0x00FFFFFFL) == 0x000000L,
+                    onClick = { viewModel.applyClassicCaptionBar(0xFF000000L) },
+                    label = { Text("Black Bar") },
+                    modifier = Modifier.testTag("canvas_bar_black")
+                )
+                FilterChip(
+                    selected = barActive && (doc.headerBarColorHex and 0x00FFFFFFL) == 0xFFD43BL,
+                    onClick = { viewModel.applyClassicCaptionBar(0xFFFFD43BL) },
+                    label = { Text("Gold Bar") },
+                    modifier = Modifier.testTag("canvas_bar_gold")
+                )
+            }
+            if (barActive) {
+                Text("Top Bar Height: ${(doc.headerBarHeightFraction * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(
+                    value = doc.headerBarHeightFraction,
+                    onValueChange = { v -> viewModel.updateCanvasFrame(headerBarHeightFraction = v) },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0.08f..0.34f
+                )
+                ColorSwatchRow(
+                    selectedHex = doc.headerBarColorHex,
+                    onSelect = { hex -> viewModel.updateCanvasFrame(headerBarColorHex = hex, recordUndo = true) },
+                    dotSize = 26,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.HEADER_BAR) }
+                )
+            }
+            Text("Outer Frame Border: ${doc.frameWidthPx.toInt()}px", style = MaterialTheme.typography.labelSmall)
+            UndoableSlider(
+                value = doc.frameWidthPx,
+                onValueChange = { v -> viewModel.updateCanvasFrame(frameWidthPx = v) },
+                onGestureStart = { viewModel.beginGestureUndo() },
+                valueRange = 0f..48f
             )
+            if (doc.frameWidthPx > 0.5f) {
+                ColorSwatchRow(
+                    selectedHex = doc.frameColorHex,
+                    onSelect = { hex -> viewModel.updateCanvasFrame(frameColorHex = hex, recordUndo = true) },
+                    dotSize = 26,
+                    recentColors = state.recentColors,
+                    onRecordRecent = { viewModel.recordRecentColor(it) },
+                    onClearRecents = { viewModel.clearRecentColors() },
+                    onEyedropper = { viewModel.setEyedropperActive(true, EyedropperTarget.FRAME_COLOR) }
+                )
+            }
         }
         item {
             Button(
@@ -948,7 +2514,7 @@ internal fun CanvasToolPanel(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Save Current Layout as Personal Template", color = MaterialTheme.colorScheme.onSurface)
             }
@@ -956,48 +2522,400 @@ internal fun CanvasToolPanel(
     }
 }
 
+private data class CanvasBgPreset(
+    val id: String,
+    val label: String,
+    val style: BackgroundStyle,
+    val startHex: Long,
+    val endHex: Long,
+    val labelColorHex: Long = 0xFFFFFFFFL
+)
+
+private val canvasBackgroundPresets = listOf(
+    CanvasBgPreset("midnight", "Midnight", BackgroundStyle.GRADIENT_LINEAR, 0xFF131826L, 0xFF281F4AL),
+    CanvasBgPreset("sunset", "Sunset", BackgroundStyle.GRADIENT_LINEAR, 0xFFFF5E62L, 0xFFFF9966L),
+    CanvasBgPreset("cyber", "Cyber", BackgroundStyle.GRADIENT_LINEAR, 0xFF00D2FFL, 0xFF6C5CE7L),
+    CanvasBgPreset("gold_fire", "Gold Fire", BackgroundStyle.GRADIENT_RADIAL, 0xFFFFD43BL, 0xFFE53935L, 0xFF111520L),
+    CanvasBgPreset("ocean", "Ocean", BackgroundStyle.GRADIENT_LINEAR, 0xFF0F2027L, 0xFF2C5364L),
+    CanvasBgPreset("emerald", "Emerald", BackgroundStyle.GRADIENT_LINEAR, 0xFF0B8793L, 0xFF00D2A0L),
+    CanvasBgPreset("crimson", "Crimson", BackgroundStyle.GRADIENT_RADIAL, 0xFFFF3B5CL, 0xFF240B36L),
+    CanvasBgPreset("studio_white", "White", BackgroundStyle.SOLID, 0xFFFFFFFFL, 0xFFFFFFFFL, 0xFF111520L),
+    CanvasBgPreset("pitch_black", "Black", BackgroundStyle.SOLID, 0xFF000000L, 0xFF000000L),
+    CanvasBgPreset("comic_yellow", "Comic", BackgroundStyle.SOLID, 0xFFFFD43BL, 0xFFFFD43BL, 0xFF111520L)
+)
+
 @Composable
-internal fun LayersToolPanel(state: ImageEditorUiState, viewModel: ImageEditorViewModel) {
+internal fun LayersToolPanel(
+    state: ImageEditorUiState,
+    viewModel: ImageEditorViewModel,
+    fonts: List<AppFont> = emptyList()
+) {
+    val hapticView = LocalView.current
+    val dragStepPx = with(LocalDensity.current) { 44.dp.toPx() }
     val layers = state.document.layers.reversed()
+    val hasHidden = layers.any { !it.isVisible }
+    val allLocked = layers.isNotEmpty() && layers.all { it.isLocked }
+    val visibleCount = layers.count { it.isVisible }
+    val selId = state.selectedLayerId
+    val selIsText = state.selectedTextLayer != null
+    var renameTarget by remember { mutableStateOf<com.example.domain.model.MemeLayer?>(null) }
+    var renameDraft by remember { mutableStateOf("") }
     if (layers.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No layers yet. Add text, draw, or place shapes.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.Layers,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(30.dp)
+                )
+                Text(
+                    "No layers yet",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    "Add text, draw, or place shapes to build your meme.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { viewModel.addTextLayer("CAPTION", y = 0.14f) },
+                    leadingIcon = { Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("+ Add Text") },
+                    modifier = Modifier.testTag("layers_empty_add_text_btn")
+                )
+            }
         }
         return
     }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "${layers.size} layers",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                FilterChip(
+                    selected = allLocked,
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        viewModel.lockAllLayers(!allLocked)
+                    },
+                    leadingIcon = {
+                        Icon(
+                            if (allLocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = { Text(if (allLocked) "Unlock All" else "Lock All", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("layers_lock_all_btn")
+                )
+                if (visibleCount >= 2) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.flattenVisibleLayers(fonts) },
+                        leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Merge Visible", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_merge_visible_btn")
+                    )
+                }
+                if (selId != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.bringLayerToFront(selId) },
+                        leadingIcon = { Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("To Front", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_to_front_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.sendLayerToBack(selId) },
+                        leadingIcon = { Icon(Icons.Rounded.VerticalAlignBottom, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("To Back", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_to_back_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.alignSelectedLayer(normX = 0.18f) },
+                        label = { Text("Left", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_align_left")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.alignSelectedLayer(normX = 0.5f) },
+                        label = { Text("Center", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_align_center_h")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.alignSelectedLayer(normX = 0.82f) },
+                        label = { Text("Right", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_align_right")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.alignSelectedLayer(normY = 0.14f) },
+                        label = { Text("Top", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_align_top")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.alignSelectedLayer(normY = 0.5f) },
+                        label = { Text("Middle", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_align_center_v")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.alignSelectedLayer(normY = 0.86f) },
+                        label = { Text("Bottom", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_align_bottom")
+                    )
+                }
+                if (selIsText) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.copySelectedTextStyle() },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Copy Style", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_copy_style_btn")
+                    )
+                    if (state.copiedTextStyle != null) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.pasteTextStyleToSelected() },
+                            leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Paste Style", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("layers_paste_style_btn")
+                        )
+                    }
+                }
+                if (state.selectedShapeLayer != null) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.copySelectedShapeStyle() },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Copy Style", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_copy_shape_style_btn")
+                    )
+                    if (state.copiedShapeStyle != null) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { viewModel.pasteShapeStyleToSelected() },
+                            leadingIcon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Paste Style", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("layers_paste_shape_style_btn")
+                        )
+                    }
+                }
+                if (hasHidden) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.showAllLayers() },
+                        leadingIcon = { Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Show All", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_show_all_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.deleteHiddenLayers() },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = StudioCoral, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Clear Hidden", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("layers_clear_hidden_btn")
+                    )
+                }
+            }
+            val selForNudge = state.selectedLayer
+            if (selForNudge != null && !selForNudge.isLocked) {
+                NudgeControlRow(viewModel = viewModel)
+            }
+        }
         itemsIndexed(layers, key = { _, l -> l.id }) { _, layer ->
             val selected = layer.id == state.selectedLayerId
+            val typeIcon = when (layer) {
+                is com.example.domain.model.TextLayer -> Icons.Rounded.TextFields
+                is com.example.domain.model.ImageOverlayLayer -> Icons.Rounded.Image
+                is com.example.domain.model.ShapeLayer -> Icons.Rounded.Category
+                is DrawingLayer -> Icons.Rounded.Brush
+                else -> Icons.Rounded.Category
+            }
+            val typeBadgeColor = when (layer) {
+                is com.example.domain.model.TextLayer -> MaterialTheme.colorScheme.secondary
+                is com.example.domain.model.ImageOverlayLayer -> StudioEmerald
+                is com.example.domain.model.ShapeLayer -> Color(0xFFFFB020)
+                is DrawingLayer -> StudioCoral
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            var dragAccum by remember(layer.id) { mutableFloatStateOf(0f) }
             Surface(
                 onClick = { viewModel.selectLayer(layer.id) },
                 shape = RoundedCornerShape(12.dp),
                 color = if (selected) ElectricViolet.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (selected) BorderStroke(1.dp, ElectricCyan) else null
+                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.secondary) else null
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        layer.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { viewModel.moveLayerOrder(layer.id, +1) }) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = { viewModel.moveLayerOrder(layer.id, -1) }) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = { viewModel.toggleLayerVisibility(layer.id) }) {
-                        Icon(if (layer.isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = "Toggle visibility", modifier = Modifier.size(18.dp))
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(36.dp)
+                                .pointerInput(layer.id, dragStepPx) {
+                                    detectVerticalDragGestures(
+                                        onDragStart = { dragAccum = 0f },
+                                        onDragCancel = { dragAccum = 0f },
+                                        onDragEnd = { dragAccum = 0f },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            dragAccum += dragAmount
+                                            if (dragAccum >= dragStepPx) {
+                                                // Dragging down in reversed list lowers z-order
+                                                viewModel.moveLayerOrder(layer.id, -1)
+                                                StudioHaptics.tick(hapticView)
+                                                dragAccum -= dragStepPx
+                                            } else if (dragAccum <= -dragStepPx) {
+                                                // Dragging up in reversed list raises z-order
+                                                viewModel.moveLayerOrder(layer.id, +1)
+                                                StudioHaptics.tick(hapticView)
+                                                dragAccum += dragStepPx
+                                            }
+                                        }
+                                    )
+                                }
+                                .testTag("layers_drag_${layer.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.DragHandle,
+                                contentDescription = "Drag to reorder layer",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(
+                                    if (layer.isVisible) typeBadgeColor.copy(alpha = 0.18f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.12f)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                typeIcon,
+                                contentDescription = null,
+                                tint = if (layer.isVisible) typeBadgeColor else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            layer.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (layer.isVisible) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    renameTarget = layer
+                                    renameDraft = layer.name
+                                }
+                        )
+                        IconButton(onClick = {
+                            renameTarget = layer
+                            renameDraft = layer.name
+                        }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Rename layer", modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(onClick = { viewModel.moveLayerOrder(layer.id, +1) }) { Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up", modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { viewModel.moveLayerOrder(layer.id, -1) }) { Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down", modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { viewModel.toggleLayerVisibility(layer.id) }) {
+                            Icon(if (layer.isVisible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = "Toggle visibility", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { viewModel.toggleLayerLock(layer.id) }) {
+                            Icon(if (layer.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, contentDescription = "Toggle lock", modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = { viewModel.duplicateLayer(layer.id) }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", modifier = Modifier.size(18.dp)) }
+                        IconButton(onClick = { viewModel.deleteLayer(layer.id) }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioCoral, modifier = Modifier.size(18.dp)) }
                     }
-                    IconButton(onClick = { viewModel.toggleLayerLock(layer.id) }) {
-                        Icon(if (layer.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen, contentDescription = "Toggle lock", modifier = Modifier.size(18.dp))
+                    if (selected && !layer.isLocked) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Opacity ${(layer.opacity * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                UndoableSlider(
+                                    value = layer.opacity,
+                                    onValueChange = { v -> viewModel.transformSelectedLayer(opacity = v) },
+                                    onGestureStart = { viewModel.beginGestureUndo() },
+                                    valueRange = 0.05f..1f,
+                                    defaultValue = 1f,
+                                    resetTestTag = "layers_selected_opacity_reset"
+                                )
+                            }
+                        }
                     }
-                    IconButton(onClick = { viewModel.duplicateLayer(layer.id) }) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate", modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = { viewModel.deleteLayer(layer.id) }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = StudioCoral, modifier = Modifier.size(18.dp)) }
                 }
             }
         }
+    }
+    val target = renameTarget
+    if (target != null) {
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename Layer") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                ) {
+                    OutlinedTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        singleLine = true,
+                        label = { Text("Layer name") },
+                        modifier = Modifier.fillMaxWidth().testTag("layers_rename_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.renameLayer(target.id, renameDraft)
+                        renameTarget = null
+                    },
+                    modifier = Modifier.testTag("layers_rename_confirm")
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -1005,15 +2923,112 @@ internal fun LayersToolPanel(state: ImageEditorUiState, viewModel: ImageEditorVi
 private fun ColorSwatchRow(
     selectedHex: Long,
     onSelect: (Long) -> Unit,
-    dotSize: Int = 30
+    dotSize: Int = 30,
+    extraCustomHex: Long? = null,
+    recentColors: List<Long> = emptyList(),
+    onRecordRecent: ((Long) -> Unit)? = null,
+    onClearRecents: (() -> Unit)? = null,
+    onEyedropper: (() -> Unit)? = null
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-        memeColorPalette.forEach { hex ->
+    var showHexDialog by remember { mutableStateOf(false) }
+    val dedupedRecents = remember(extraCustomHex, recentColors) {
+        val baseRgbs = memeColorPalette.map { it and 0x00FFFFFFL }.toSet()
+        val customRgb = extraCustomHex?.let { it and 0x00FFFFFFL }
+        recentColors
+            .map { (0xFFL shl 24) or (it and 0x00FFFFFFL) }
+            .filter { c ->
+                val rgb = c and 0x00FFFFFFL
+                rgb != customRgb && rgb !in baseRgbs
+            }
+    }
+    val swatches = remember(extraCustomHex, dedupedRecents) {
+        buildList {
+            if (extraCustomHex != null) add(extraCustomHex)
+            addAll(dedupedRecents)
+            addAll(memeColorPalette)
+        }
+    }
+    val hapticView = LocalView.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    ) {
+        if (onEyedropper != null) {
+            Box(
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clickable {
+                        StudioHaptics.tick(hapticView)
+                        onEyedropper()
+                    }
+                    .testTag("color_swatch_eyedropper"),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(dotSize.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Colorize,
+                        contentDescription = "Pick color from canvas",
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size((dotSize * 0.56f).dp)
+                    )
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clickable {
+                    StudioHaptics.tick(hapticView)
+                    showHexDialog = true
+                }
+                .testTag("color_swatch_hex_picker"),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(dotSize.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Add,
+                    contentDescription = "Custom Hex or RGB color",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size((dotSize * 0.6f).dp)
+                )
+            }
+        }
+        if (recentColors.isNotEmpty() && onClearRecents != null) {
+            FilterChip(
+                selected = false,
+                onClick = {
+                    StudioHaptics.tick(hapticView)
+                    onClearRecents()
+                },
+                leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                label = { Text("Clear Recents", maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("color_swatch_clear_recents")
+            )
+        }
+        swatches.forEach { hex ->
             val isSelected = (selectedHex and 0x00FFFFFFL) == (hex and 0x00FFFFFFL)
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .clickable { onSelect(hex) },
+                    .clickable {
+                        StudioHaptics.tick(hapticView)
+                        onSelect(hex)
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -1022,11 +3037,22 @@ private fun ColorSwatchRow(
                         .clip(CircleShape)
                         .background(Color(hex))
                         .then(
-                            if (isSelected) Modifier.border(2.5.dp, ElectricCyan, CircleShape)
-                            else Modifier.border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                            if (isSelected) Modifier.border(2.5.dp, MaterialTheme.colorScheme.secondary, CircleShape)
+                            else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         )
                 )
             }
         }
+    }
+    if (showHexDialog) {
+        HexColorPickerDialog(
+            initialHex = selectedHex,
+            onDismiss = { showHexDialog = false },
+            onApply = { argb ->
+                onRecordRecent?.invoke(argb)
+                onSelect(argb)
+                showHexDialog = false
+            }
+        )
     }
 }

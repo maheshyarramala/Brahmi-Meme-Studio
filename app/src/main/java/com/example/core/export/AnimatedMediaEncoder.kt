@@ -174,6 +174,7 @@ object AnimatedMediaEncoder {
      * Extracts 2–6s of frames from a [VideoProjectDocument], composites active captions,
      * and encodes a looping GIF or WhatsApp-ready 512×512 Animated WebP.
      */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun exportAnimatedVideoClip(
         context: Context,
         project: VideoProjectDocument,

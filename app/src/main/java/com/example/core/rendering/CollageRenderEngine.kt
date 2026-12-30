@@ -196,10 +196,22 @@ class CollageRenderEngine(private val context: Context) {
             decodeBounded(path, photoRect.width().toInt().coerceIn(64, 1600), photoRect.height().toInt().coerceIn(64, 1600))
         }
         if (photoBmp != null) {
-            val baseScale = max(photoRect.width() / photoBmp.width, photoRect.height() / photoBmp.height)
+            val cLeft = cell.cropLeft.coerceIn(0f, 0.95f)
+            val cTop = cell.cropTop.coerceIn(0f, 0.95f)
+            val cRight = cell.cropRight.coerceIn(cLeft + 0.05f, 1f)
+            val cBottom = cell.cropBottom.coerceIn(cTop + 0.05f, 1f)
+            val srcLeft = (cLeft * photoBmp.width).toInt().coerceIn(0, photoBmp.width - 1)
+            val srcTop = (cTop * photoBmp.height).toInt().coerceIn(0, photoBmp.height - 1)
+            val srcRight = (cRight * photoBmp.width).toInt().coerceIn(srcLeft + 1, photoBmp.width)
+            val srcBottom = (cBottom * photoBmp.height).toInt().coerceIn(srcTop + 1, photoBmp.height)
+            val srcRect = Rect(srcLeft, srcTop, srcRight, srcBottom)
+            val srcW = srcRect.width().toFloat().coerceAtLeast(1f)
+            val srcH = srcRect.height().toFloat().coerceAtLeast(1f)
+
+            val baseScale = max(photoRect.width() / srcW, photoRect.height() / srcH)
             val finalScale = baseScale * (cell.zoom.coerceIn(1f, 4f))
-            val drawW = photoBmp.width * finalScale
-            val drawH = photoBmp.height * finalScale
+            val drawW = srcW * finalScale
+            val drawH = srcH * finalScale
             val maxShiftX = ((drawW - photoRect.width()) / 2f).coerceAtLeast(0f)
             val maxShiftY = ((drawH - photoRect.height()) / 2f).coerceAtLeast(0f)
             val cx = photoRect.centerX() + (cell.panX.coerceIn(-1f, 1f) * maxShiftX)
@@ -215,7 +227,19 @@ class CollageRenderEngine(private val context: Context) {
                     )
                 }
             }
-            canvas.drawBitmap(photoBmp, Rect(0, 0, photoBmp.width, photoBmp.height), dest, imgPaint)
+            if (cell.flipHorizontal || cell.flipVertical) {
+                canvas.save()
+                canvas.scale(
+                    if (cell.flipHorizontal) -1f else 1f,
+                    if (cell.flipVertical) -1f else 1f,
+                    photoRect.centerX(),
+                    photoRect.centerY()
+                )
+                canvas.drawBitmap(photoBmp, srcRect, dest, imgPaint)
+                canvas.restore()
+            } else {
+                canvas.drawBitmap(photoBmp, srcRect, dest, imgPaint)
+            }
             photoBmp.recycle()
         } else {
             val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1B2235") }
@@ -238,6 +262,21 @@ class CollageRenderEngine(private val context: Context) {
                 color = Color.BLACK
             }
             canvas.drawRoundRect(photoRect, innerRad, innerRad, borderPaint)
+        }
+
+        // Per-cell custom border stroke
+        if (cell != null && cell.borderWidthPx > 0.5f) {
+            val sw = cell.borderWidthPx * scale
+            val half = sw / 2f
+            val insetRect = RectF(photoRect.left + half, photoRect.top + half, photoRect.right - half, photoRect.bottom - half)
+            if (insetRect.width() > 2f && insetRect.height() > 2f) {
+                val cellBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = sw
+                    color = cell.borderColorHex.toInt()
+                }
+                canvas.drawRoundRect(insetRect, (innerRad - half).coerceAtLeast(0f), (innerRad - half).coerceAtLeast(0f), cellBorderPaint)
+            }
         }
 
         // Selection / swap outline (never drawn on export)

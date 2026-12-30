@@ -9,11 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -54,6 +57,16 @@ import com.example.domain.model.ImageExportFormat
 import com.example.domain.model.VideoExportConfig
 import com.example.domain.model.VideoQualityPreset
 import com.example.domain.model.VideoResolutionPreset
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.example.ui.components.ResettableSliderRow
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.horizontalScrollFade
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.StudioCoral
@@ -73,8 +86,18 @@ fun ImageExportSheet(
     onShare: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var format by remember { mutableStateOf(initialFormat) }
-    var quality by remember { mutableStateOf(initialQuality) }
+    val ctx = LocalContext.current
+    val hapticView = LocalView.current
+    val presetPrefs = remember(ctx) { ctx.getSharedPreferences("export_preset_prefs", Context.MODE_PRIVATE) }
+    var format by remember {
+        val savedName = presetPrefs.getString("last_img_format", null)
+        val restored = savedName?.let { n -> ImageExportFormat.entries.firstOrNull { it.name == n } } ?: initialFormat
+        mutableStateOf(restored)
+    }
+    var quality by remember {
+        val restored = presetPrefs.getInt("last_img_quality", initialQuality).coerceIn(40, 100)
+        mutableStateOf(restored)
+    }
     var saveToGallery by remember { mutableStateOf(initialSaveToGallery) }
     var animatedFormat by remember { mutableStateOf<AnimatedExportFormat?>(null) }
     var motionPreset by remember { mutableStateOf(MemeMotionPreset.BOUNCE) }
@@ -82,12 +105,22 @@ fun ImageExportSheet(
     val config = ImageExportConfig(format, quality, saveToGallery)
     val estBytes = config.estimateSizeBytes(canvasWidthPx, canvasHeightPx)
 
+    val persistImagePreset: (ImageExportFormat, Int) -> Unit = { fmt, q ->
+        presetPrefs.edit()
+            .putString("last_img_format", fmt.name)
+            .putInt("last_img_quality", q.coerceIn(40, 100))
+            .apply()
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Export Image Meme", style = MaterialTheme.typography.titleLarge)
@@ -100,13 +133,18 @@ fun ImageExportSheet(
                     "${canvasWidthPx}×${canvasHeightPx} px • Zero watermark • Est. ${formatFileSize(estBytes)}"
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = ElectricCyan
+                color = MaterialTheme.colorScheme.secondary
             )
 
             if (onExportAnimated != null) {
                 Text("Mode", style = MaterialTheme.typography.labelLarge)
+                val imgModeScroll = rememberScrollState()
+                val sheetBg = MaterialTheme.colorScheme.surface
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScrollFade(imgModeScroll, sheetBg)
+                        .horizontalScroll(imgModeScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
@@ -132,8 +170,13 @@ fun ImageExportSheet(
 
             if (animatedFormat != null && onExportAnimated != null) {
                 Text("Sticker / GIF Motion", style = MaterialTheme.typography.labelLarge)
+                val motionScroll = rememberScrollState()
+                val sheetBg = MaterialTheme.colorScheme.surface
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScrollFade(motionScroll, sheetBg)
+                        .horizontalScroll(motionScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     MemeMotionPreset.entries.forEach { m ->
@@ -155,27 +198,54 @@ fun ImageExportSheet(
                 }
             } else {
                 Text("Quick Social Presets", style = MaterialTheme.typography.labelLarge)
+                val imgPresetScroll = rememberScrollState()
+                val sheetBg = MaterialTheme.colorScheme.surface
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScrollFade(imgPresetScroll, sheetBg)
+                        .horizontalScroll(imgPresetScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = format == ImageExportFormat.JPG && quality == 75,
-                        onClick = { format = ImageExportFormat.JPG; quality = 75 },
+                        onClick = {
+                            StudioHaptics.tick(hapticView)
+                            format = ImageExportFormat.JPG; quality = 75
+                            persistImagePreset(format, quality)
+                        },
                         label = { Text("WhatsApp Status") },
                         modifier = Modifier.testTag("export_img_preset_whatsapp")
                     )
                     FilterChip(
                         selected = format == ImageExportFormat.WEBP && quality == 88,
-                        onClick = { format = ImageExportFormat.WEBP; quality = 88 },
+                        onClick = {
+                            StudioHaptics.tick(hapticView)
+                            format = ImageExportFormat.WEBP; quality = 88
+                            persistImagePreset(format, quality)
+                        },
                         label = { Text("Instagram Reel Cover") },
                         modifier = Modifier.testTag("export_img_preset_ig_reel")
                     )
                     FilterChip(
                         selected = format == ImageExportFormat.PNG,
-                        onClick = { format = ImageExportFormat.PNG; quality = 100 },
+                        onClick = {
+                            StudioHaptics.tick(hapticView)
+                            format = ImageExportFormat.PNG; quality = 100
+                            persistImagePreset(format, quality)
+                        },
                         label = { Text("Square HD (PNG)") },
                         modifier = Modifier.testTag("export_img_preset_square_hd")
+                    )
+                    FilterChip(
+                        selected = format == ImageExportFormat.JPG && quality == 92,
+                        onClick = {
+                            StudioHaptics.tick(hapticView)
+                            format = ImageExportFormat.JPG; quality = 92
+                            persistImagePreset(format, quality)
+                        },
+                        label = { Text("YouTube Thumb") },
+                        modifier = Modifier.testTag("export_img_preset_yt_thumb")
                     )
                 }
 
@@ -183,15 +253,29 @@ fun ImageExportSheet(
                     ImageExportFormat.entries.forEach { f ->
                         FilterChip(
                             selected = format == f,
-                            onClick = { format = f },
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                format = f
+                                persistImagePreset(format, quality)
+                            },
                             label = { Text(f.label) }
                         )
                     }
                 }
 
                 if (format != ImageExportFormat.PNG) {
-                    Text("Compression Quality: $quality%", style = MaterialTheme.typography.labelLarge)
-                    Slider(value = quality.toFloat(), onValueChange = { quality = it.toInt() }, valueRange = 40f..100f)
+                    ResettableSliderRow(
+                        label = "Quality",
+                        valueText = "$quality% • Est. ${formatFileSize(estBytes)}",
+                        value = quality.toFloat(),
+                        defaultValue = 88f,
+                        onValueChange = { quality = it.toInt() },
+                        onValueChangeFinished = { persistImagePreset(format, quality) },
+                        valueRange = 40f..100f,
+                        resetEpsilon = 1f,
+                        sliderTestTag = "export_img_quality_slider",
+                        resetTestTag = "export_img_quality_reset"
+                    )
                 }
             }
 
@@ -206,9 +290,11 @@ fun ImageExportSheet(
                 val activeAnim = animatedFormat
                 Button(
                     onClick = {
+                        StudioHaptics.confirm(hapticView)
                         if (activeAnim != null && onExportAnimated != null) {
                             onExportAnimated(activeAnim, motionPreset, animDurationMs, saveToGallery)
                         } else {
+                            persistImagePreset(format, quality)
                             onExport(config)
                         }
                     },
@@ -218,7 +304,7 @@ fun ImageExportSheet(
                 ) {
                     Icon(Icons.Rounded.Download, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (activeAnim != null) "Export ${activeAnim.label}" else "Export ${format.label}")
+                    Text(if (activeAnim != null) "Export ${activeAnim.label}" else "Export ${format.label} (${formatFileSize(estBytes)})")
                 }
             }
         }
@@ -240,14 +326,31 @@ fun VideoExportSheet(
     onShare: (String, String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var resolution by remember { mutableStateOf(initialResolution) }
-    var fps by remember { mutableStateOf(initialFps) }
-    var quality by remember { mutableStateOf(VideoQualityPreset.BALANCED) }
+    val ctx = LocalContext.current
+    val hapticView = LocalView.current
+    val presetPrefs = remember(ctx) { ctx.getSharedPreferences("export_preset_prefs", Context.MODE_PRIVATE) }
+    var resolution by remember {
+        val saved = presetPrefs.getString("last_vid_res", null)
+        mutableStateOf(saved?.let { n -> VideoResolutionPreset.entries.firstOrNull { it.name == n } } ?: initialResolution)
+    }
+    var fps by remember { mutableStateOf(presetPrefs.getInt("last_vid_fps", initialFps).takeIf { it in listOf(24, 30, 60) } ?: initialFps) }
+    var quality by remember {
+        val saved = presetPrefs.getString("last_vid_quality", null)
+        mutableStateOf(saved?.let { n -> VideoQualityPreset.entries.firstOrNull { it.name == n } } ?: VideoQualityPreset.BALANCED)
+    }
     var saveToGallery by remember { mutableStateOf(initialSaveToGallery) }
     var animatedFormat by remember { mutableStateOf<AnimatedExportFormat?>(null) }
     var clipStartMs by remember { mutableStateOf(0L) }
     var clipDurationMs by remember { mutableStateOf(3000L.coerceAtMost(durationMs.coerceAtLeast(2000L))) }
     var animFps by remember { mutableStateOf(10) }
+
+    val persistVideoPreset: (VideoResolutionPreset, Int, VideoQualityPreset) -> Unit = { r, f, q ->
+        presetPrefs.edit()
+            .putString("last_vid_res", r.name)
+            .putInt("last_vid_fps", f)
+            .putString("last_vid_quality", q.name)
+            .apply()
+    }
 
     val config = VideoExportConfig(resolution, fps, quality, saveToGallery = saveToGallery)
     val estBytes = config.estimateSizeBytes(durationMs)
@@ -257,8 +360,11 @@ fun VideoExportSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
@@ -276,12 +382,17 @@ fun VideoExportSheet(
                     null -> "H.264 / AAC • ${String.format("%.1f", config.effectiveBitrateMbps)} Mbps • Est. ${formatFileSize(estBytes)}"
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = ElectricCyan
+                color = MaterialTheme.colorScheme.secondary
             )
 
             if (onExportAnimated != null) {
+                val vidModeScroll = rememberScrollState()
+                val sheetBg = MaterialTheme.colorScheme.surface
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScrollFade(vidModeScroll, sheetBg)
+                        .horizontalScroll(vidModeScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
@@ -309,6 +420,7 @@ fun VideoExportSheet(
                 var sampledThumb by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
                 androidx.compose.runtime.LaunchedEffect(animatedFormat, clipStartMs, maxStartMs) {
                     if (onLoadPreviewFrame != null) {
+                        kotlinx.coroutines.delay(120L)
                         val bmp = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             onLoadPreviewFrame(clipStartMs.coerceAtMost(maxStartMs))
                         }
@@ -332,7 +444,7 @@ fun VideoExportSheet(
                                 .border(1.dp, ElectricCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text("Loop Preview Frame", style = MaterialTheme.typography.titleSmall, color = ElectricCyan)
+                            Text("Loop Preview Frame", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
                             Text(
                                 "${"%.1f".format(clipStartMs.coerceAtMost(maxStartMs) / 1000f)}s → ${"%.1f".format((clipStartMs.coerceAtMost(maxStartMs) + clipDurationMs) / 1000f)}s",
                                 style = MaterialTheme.typography.bodySmall,
@@ -368,16 +480,23 @@ fun VideoExportSheet(
                 }
             } else {
                 Text("Quick Social Presets", style = MaterialTheme.typography.labelLarge)
+                val vidPresetScroll = rememberScrollState()
+                val sheetBg = MaterialTheme.colorScheme.surface
                 Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScrollFade(vidPresetScroll, sheetBg)
+                        .horizontalScroll(vidPresetScroll),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
                         selected = resolution == VideoResolutionPreset.HD_720P && fps == 30 && quality == VideoQualityPreset.SMALL,
                         onClick = {
+                            StudioHaptics.tick(hapticView)
                             resolution = VideoResolutionPreset.HD_720P
                             fps = 30
                             quality = VideoQualityPreset.SMALL
+                            persistVideoPreset(resolution, fps, quality)
                         },
                         label = { Text("WhatsApp Status") },
                         modifier = Modifier.testTag("export_vid_preset_whatsapp")
@@ -385,9 +504,11 @@ fun VideoExportSheet(
                     FilterChip(
                         selected = resolution == VideoResolutionPreset.FHD_1080P && fps == 30 && quality == VideoQualityPreset.HIGH,
                         onClick = {
+                            StudioHaptics.tick(hapticView)
                             resolution = VideoResolutionPreset.FHD_1080P
                             fps = 30
                             quality = VideoQualityPreset.HIGH
+                            persistVideoPreset(resolution, fps, quality)
                         },
                         label = { Text("Instagram Reel") },
                         modifier = Modifier.testTag("export_vid_preset_ig_reel")
@@ -395,12 +516,14 @@ fun VideoExportSheet(
                     FilterChip(
                         selected = resolution == VideoResolutionPreset.FHD_1080P && fps == 60 && quality == VideoQualityPreset.HIGH,
                         onClick = {
+                            StudioHaptics.tick(hapticView)
                             resolution = VideoResolutionPreset.FHD_1080P
                             fps = 60
                             quality = VideoQualityPreset.HIGH
+                            persistVideoPreset(resolution, fps, quality)
                         },
-                        label = { Text("Square HD 60") },
-                        modifier = Modifier.testTag("export_vid_preset_square_hd")
+                        label = { Text("YouTube 1080p60") },
+                        modifier = Modifier.testTag("export_vid_preset_yt_1080p")
                     )
                 }
 
@@ -409,7 +532,11 @@ fun VideoExportSheet(
                     VideoResolutionPreset.entries.forEach { res ->
                         FilterChip(
                             selected = resolution == res,
-                            onClick = { resolution = res },
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                resolution = res
+                                persistVideoPreset(resolution, fps, quality)
+                            },
                             label = { Text(res.label.substringBefore(" ")) }
                         )
                     }
@@ -418,14 +545,30 @@ fun VideoExportSheet(
                 Text("Frame Rate", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(24, 30, 60).forEach { f ->
-                        FilterChip(selected = fps == f, onClick = { fps = f }, label = { Text("$f FPS") })
+                        FilterChip(
+                            selected = fps == f,
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                fps = f
+                                persistVideoPreset(resolution, fps, quality)
+                            },
+                            label = { Text("$f FPS") }
+                        )
                     }
                 }
 
                 Text("Quality & Bitrate", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VideoQualityPreset.entries.forEach { q ->
-                        FilterChip(selected = quality == q, onClick = { quality = q }, label = { Text(q.label) })
+                        FilterChip(
+                            selected = quality == q,
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                quality = q
+                                persistVideoPreset(resolution, fps, quality)
+                            },
+                            label = { Text(q.label) }
+                        )
                     }
                 }
             }
@@ -451,9 +594,11 @@ fun VideoExportSheet(
                 val activeAnim = animatedFormat
                 Button(
                     onClick = {
+                        StudioHaptics.confirm(hapticView)
                         if (activeAnim != null && onExportAnimated != null) {
                             onExportAnimated(activeAnim, clipStartMs.coerceAtMost(maxStartMs), clipDurationMs, animFps, saveToGallery)
                         } else {
+                            persistVideoPreset(resolution, fps, quality)
                             onExport(config)
                         }
                     },
@@ -488,7 +633,7 @@ private fun ExportStateBlock(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(state.stageLabel, style = MaterialTheme.typography.titleSmall, color = ElectricCyan)
+                    Text(state.stageLabel, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
                     LinearProgressIndicator(
                         progress = { (state.progressPercent / 100f).coerceIn(0.02f, 1f) },
                         modifier = Modifier.fillMaxWidth().height(6.dp)
@@ -503,15 +648,15 @@ private fun ExportStateBlock(
                 border = BorderStroke(1.dp, StudioEmerald.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                val ctx = LocalContext.current
+                val hapticView = LocalView.current
+                var copiedImage by remember(state.outputPath) { mutableStateOf(false) }
+                val isImage = state.mimeType.startsWith("image/")
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = StudioEmerald)
                         Spacer(Modifier.width(10.dp))
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Export Complete!", style = MaterialTheme.typography.titleSmall, color = StudioEmerald)
                             Text(
                                 "${state.formatLabel} • ${formatFileSize(state.fileSizeBytes)}",
@@ -520,13 +665,78 @@ private fun ExportStateBlock(
                             )
                         }
                     }
-                    Button(
-                        onClick = { onShare(state.outputPath, state.mimeType) },
-                        colors = ButtonDefaults.buttonColors(containerColor = StudioEmerald, contentColor = Color(0xFF041C14))
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Share")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        if (isImage) {
+                            OutlinedButton(
+                                onClick = {
+                                    val copied = runCatching {
+                                        val file = java.io.File(state.outputPath)
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                                            ctx,
+                                            "${ctx.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val cm = ctx.getSystemService(ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(ClipData.newUri(ctx.contentResolver, "Meme Image", uri))
+                                        true
+                                    }.getOrDefault(false)
+                                    if (copied) {
+                                        StudioHaptics.confirm(hapticView)
+                                        copiedImage = true
+                                    }
+                                },
+                                border = BorderStroke(1.dp, ElectricCyan),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).testTag("export_copy_image_btn")
+                            ) {
+                                Icon(
+                                    if (copiedImage) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = "Copy image",
+                                    tint = ElectricCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (copiedImage) "Copied" else "Copy", color = MaterialTheme.colorScheme.secondary, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val file = java.io.File(state.outputPath)
+                                val launched = runCatching {
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                        ctx,
+                                        "${ctx.packageName}.fileprovider",
+                                        file
+                                    )
+                                    val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = state.mimeType
+                                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                        setPackage("com.whatsapp")
+                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    ctx.startActivity(intent)
+                                    true
+                                }.getOrDefault(false)
+                                if (!launched) onShare(state.outputPath, state.mimeType)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366), contentColor = Color(0xFF041C10)),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("export_whatsapp_share_btn")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WhatsApp", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
+                            onClick = { onShare(state.outputPath, state.mimeType) },
+                            border = BorderStroke(1.dp, StudioEmerald),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f).testTag("export_system_share_btn")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, tint = StudioEmerald, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Share", color = StudioEmerald, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }

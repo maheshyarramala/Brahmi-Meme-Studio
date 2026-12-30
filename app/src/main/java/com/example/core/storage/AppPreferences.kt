@@ -37,7 +37,8 @@ data class UserSettings(
     val recentFontIds: List<String> = listOf("anton", "bebas_neue", "oswald"),
     val preferredPreviewScript: String = "ENGLISH",
     val creatorHandle: String = "",
-    val lastAutosaveProjectId: String? = null
+    val lastAutosaveProjectId: String? = null,
+    val projectTags: Map<String, Set<String>> = emptyMap()
 )
 
 class AppPreferences(private val context: Context) {
@@ -57,12 +58,31 @@ class AppPreferences(private val context: Context) {
         val PREVIEW_SCRIPT = stringPreferencesKey("preferred_preview_script")
         val CREATOR_HANDLE = stringPreferencesKey("creator_handle")
         val LAST_AUTOSAVE = stringPreferencesKey("last_autosave_project_id")
+        val PROJECT_TAGS_JSON = stringPreferencesKey("project_tags_json")
     }
 
     val settingsFlow: Flow<UserSettings> = context.memeStudioDataStore.data.map { prefs ->
         val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name
         val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.DARK)
         val recentCsv = prefs[Keys.RECENT_FONTS] ?: "anton,bebas_neue,oswald"
+        val tagsMap = runCatching {
+            val raw = prefs[Keys.PROJECT_TAGS_JSON] ?: "{}"
+            val obj = org.json.JSONObject(raw)
+            buildMap<String, Set<String>> {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val arr = obj.optJSONArray(k) ?: continue
+                    val set = buildSet {
+                        for (i in 0 until arr.length()) {
+                            val t = arr.optString(i).trim()
+                            if (t.isNotEmpty()) add(t)
+                        }
+                    }
+                    if (set.isNotEmpty()) put(k, set)
+                }
+            }
+        }.getOrDefault(emptyMap())
         UserSettings(
             themeMode = themeMode,
             autosaveEnabled = prefs[Keys.AUTOSAVE] ?: true,
@@ -79,7 +99,8 @@ class AppPreferences(private val context: Context) {
             recentFontIds = recentCsv.split(",").filter { it.isNotBlank() },
             preferredPreviewScript = prefs[Keys.PREVIEW_SCRIPT] ?: "ENGLISH",
             creatorHandle = prefs[Keys.CREATOR_HANDLE] ?: "",
-            lastAutosaveProjectId = prefs[Keys.LAST_AUTOSAVE]
+            lastAutosaveProjectId = prefs[Keys.LAST_AUTOSAVE],
+            projectTags = tagsMap
         )
     }
 
@@ -164,6 +185,30 @@ class AppPreferences(private val context: Context) {
         context.memeStudioDataStore.edit { prefs ->
             if (projectId == null) prefs.remove(Keys.LAST_AUTOSAVE)
             else prefs[Keys.LAST_AUTOSAVE] = projectId
+        }
+    }
+
+    suspend fun setProjectTags(projectId: String, tags: Set<String>) {
+        context.memeStudioDataStore.edit { prefs ->
+            val obj = runCatching { org.json.JSONObject(prefs[Keys.PROJECT_TAGS_JSON] ?: "{}") }
+                .getOrDefault(org.json.JSONObject())
+            val cleaned = tags.map { it.trim().take(20) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+            if (cleaned.isEmpty()) {
+                obj.remove(projectId)
+            } else {
+                obj.put(projectId, org.json.JSONArray(cleaned))
+            }
+            prefs[Keys.PROJECT_TAGS_JSON] = obj.toString()
+        }
+    }
+
+    suspend fun removeProjectTags(projectIds: Set<String>) {
+        if (projectIds.isEmpty()) return
+        context.memeStudioDataStore.edit { prefs ->
+            val obj = runCatching { org.json.JSONObject(prefs[Keys.PROJECT_TAGS_JSON] ?: "{}") }
+                .getOrDefault(org.json.JSONObject())
+            projectIds.forEach { obj.remove(it) }
+            prefs[Keys.PROJECT_TAGS_JSON] = obj.toString()
         }
     }
 }

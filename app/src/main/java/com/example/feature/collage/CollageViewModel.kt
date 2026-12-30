@@ -235,7 +235,18 @@ class CollageViewModel(
                 commit { doc ->
                     val list = doc.cells.toMutableList()
                     if (cellIndex in list.indices) {
-                        list[cellIndex] = list[cellIndex].copy(imagePath = file.absolutePath, panX = 0f, panY = 0f, zoom = 1f)
+                        list[cellIndex] = list[cellIndex].copy(
+                            imagePath = file.absolutePath,
+                            panX = 0f,
+                            panY = 0f,
+                            zoom = 1f,
+                            flipHorizontal = false,
+                            flipVertical = false,
+                            cropLeft = 0f,
+                            cropTop = 0f,
+                            cropRight = 1f,
+                            cropBottom = 1f
+                        )
                     }
                     doc.copy(cells = list)
                 }
@@ -305,6 +316,147 @@ class CollageViewModel(
             list[idx] = list[idx].copy(filterPreset = preset)
             doc.copy(cells = list)
         }
+    }
+
+    fun applyFilterToAllCells(preset: ImageFilterPreset) {
+        commit { doc ->
+            doc.copy(cells = doc.cells.map { it.copy(filterPreset = preset) })
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Applied ${preset.label} to all cells")
+    }
+
+    fun shuffleCells() {
+        val curCells = _uiState.value.document.cells
+        if (curCells.size < 2) return
+        val filledIndices = curCells.indices.filter { !curCells[it].imagePath.isNullOrBlank() }
+        if (filledIndices.size < 2) {
+            _uiState.value = _uiState.value.copy(statusMessage = "Add at least 2 photos to shuffle")
+            return
+        }
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            val snapshot = filledIndices.map { list[it] }
+            val rotated = snapshot.drop(1) + snapshot.first()
+            filledIndices.forEachIndexed { pos, cellIdx ->
+                list[cellIdx] = rotated[pos]
+            }
+            doc.copy(cells = list)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Shuffled collage photos")
+    }
+
+    fun toggleSelectedCellFlipH() {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            list[idx] = list[idx].copy(flipHorizontal = !list[idx].flipHorizontal)
+            doc.copy(cells = list)
+        }
+    }
+
+    fun toggleSelectedCellFlipV() {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            list[idx] = list[idx].copy(flipVertical = !list[idx].flipVertical)
+            doc.copy(cells = list)
+        }
+    }
+
+    fun setSelectedCellBorderWidth(widthPx: Float) {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        commit(recordUndo = false) { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            list[idx] = list[idx].copy(borderWidthPx = widthPx.coerceIn(0f, 24f))
+            doc.copy(cells = list)
+        }
+    }
+
+    fun setSelectedCellBorderColor(colorHex: Long) {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            val cur = list[idx]
+            list[idx] = cur.copy(
+                borderColorHex = colorHex,
+                borderWidthPx = if (cur.borderWidthPx < 1f) 6f else cur.borderWidthPx
+            )
+            doc.copy(cells = list)
+        }
+    }
+
+    fun setSelectedCellCrop(left: Float, top: Float, right: Float, bottom: Float) {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        val cl = left.coerceIn(0f, 0.9f)
+        val ct = top.coerceIn(0f, 0.9f)
+        val cr = right.coerceIn(cl + 0.05f, 1f)
+        val cb = bottom.coerceIn(ct + 0.05f, 1f)
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            list[idx] = list[idx].copy(
+                cropLeft = cl,
+                cropTop = ct,
+                cropRight = cr,
+                cropBottom = cb,
+                panX = 0f,
+                panY = 0f,
+                zoom = 1f
+            )
+            doc.copy(cells = list)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Updated crop for cell #${idx + 1}")
+    }
+
+    fun resetSelectedCell() {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            list[idx] = list[idx].copy(
+                panX = 0f,
+                panY = 0f,
+                zoom = 1f,
+                brightness = 0f,
+                filterPreset = ImageFilterPreset.NONE,
+                flipHorizontal = false,
+                flipVertical = false,
+                borderWidthPx = 0f,
+                borderColorHex = 0xFFFFFFFFL,
+                cropLeft = 0f,
+                cropTop = 0f,
+                cropRight = 1f,
+                cropBottom = 1f
+            )
+            doc.copy(cells = list)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Reset cell #${idx + 1} fit, border & filter")
+    }
+
+    fun clearSelectedCellPhoto() {
+        val idx = _uiState.value.selectedCellIndex ?: return
+        commit { doc ->
+            val list = doc.cells.toMutableList()
+            if (idx !in list.indices) return@commit doc
+            list[idx] = list[idx].copy(
+                imagePath = null,
+                panX = 0f,
+                panY = 0f,
+                zoom = 1f,
+                flipHorizontal = false,
+                flipVertical = false,
+                cropLeft = 0f,
+                cropTop = 0f,
+                cropRight = 1f,
+                cropBottom = 1f
+            )
+            doc.copy(cells = list)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Cleared cell #${idx + 1}")
     }
 
     fun renderCollageForImageEditor(
@@ -429,7 +581,11 @@ class CollageViewModel(
             if (emptyIdx >= 0) {
                 commit { doc ->
                     val list = doc.cells.toMutableList()
-                    list[emptyIdx] = list[emptyIdx].copy(imagePath = filePath, panX = 0f, panY = 0f, zoom = 1f)
+                    list[emptyIdx] = list[emptyIdx].copy(
+                        imagePath = filePath, panX = 0f, panY = 0f, zoom = 1f,
+                        flipHorizontal = false, flipVertical = false,
+                        cropLeft = 0f, cropTop = 0f, cropRight = 1f, cropBottom = 1f
+                    )
                     doc.copy(cells = list)
                 }
                 _uiState.value = _uiState.value.copy(selectedCellIndex = emptyIdx, statusMessage = "Cutout added to card #${emptyIdx + 1}")
@@ -448,7 +604,11 @@ class CollageViewModel(
                 val idx = (_uiState.value.selectedCellIndex ?: 0).coerceIn(cur.cells.indices)
                 commit { doc ->
                     val list = doc.cells.toMutableList()
-                    list[idx] = list[idx].copy(imagePath = filePath, panX = 0f, panY = 0f, zoom = 1f)
+                    list[idx] = list[idx].copy(
+                        imagePath = filePath, panX = 0f, panY = 0f, zoom = 1f,
+                        flipHorizontal = false, flipVertical = false,
+                        cropLeft = 0f, cropTop = 0f, cropRight = 1f, cropBottom = 1f
+                    )
                     doc.copy(cells = list)
                 }
                 _uiState.value = _uiState.value.copy(statusMessage = "Cutout replaced card #${idx + 1}")
@@ -458,7 +618,11 @@ class CollageViewModel(
                 .coerceIn(cur.cells.indices)
             commit { doc ->
                 val list = doc.cells.toMutableList()
-                list[idx] = list[idx].copy(imagePath = filePath, panX = 0f, panY = 0f, zoom = 1f)
+                list[idx] = list[idx].copy(
+                    imagePath = filePath, panX = 0f, panY = 0f, zoom = 1f,
+                    flipHorizontal = false, flipVertical = false,
+                    cropLeft = 0f, cropTop = 0f, cropRight = 1f, cropBottom = 1f
+                )
                 doc.copy(cells = list)
             }
             _uiState.value = _uiState.value.copy(selectedCellIndex = idx, statusMessage = "Cutout placed in cell #${idx + 1}")

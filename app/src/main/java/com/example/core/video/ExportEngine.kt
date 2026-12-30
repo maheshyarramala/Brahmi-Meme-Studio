@@ -132,6 +132,7 @@ class ExportEngine(
         val mainEditedItems = mainClips.map { clip ->
             buildEditedVideoItem(clip, config.fps, muteTrack = mainTrack?.isMuted == true, session = session)
         }
+        @Suppress("DEPRECATION")
         sequences.add(EditedMediaItemSequence.Builder(mainEditedItems).build())
 
         // 2. Additional Overlay Video & Image PiP Sequences
@@ -176,11 +177,12 @@ class ExportEngine(
                     }
                     overlaySpecs.add(CompositedOverlaySpec(inputId = inputId, clip = oc))
                     overlayItems.add(
-                        buildEditedVideoItem(oc, config.fps, muteTrack = track.isMuted || oc.isMuted, session = session)
+                        buildEditedVideoItem(oc, config.fps, muteTrack = track.isMuted || oc.isMuted, session = session, isOverlay = true)
                     )
                     cursorMs = maxOf(cursorMs, oc.timelineEndMs)
                 }
                 if (overlayItems.isNotEmpty()) {
+                    @Suppress("DEPRECATION")
                     sequences.add(EditedMediaItemSequence.Builder(overlayItems).build())
                 }
             }
@@ -484,7 +486,8 @@ class ExportEngine(
         clip: VideoClip,
         fps: Int,
         muteTrack: Boolean,
-        session: ActiveSession
+        session: ActiveSession,
+        isOverlay: Boolean = false
     ): EditedMediaItem {
         val resolvedFreezeImage = if (clip.isFreezeFrame && !clip.isImageClip) {
             extractFreezeFrameJpeg(clip.mediaPath, clip.trimStartMs, session)
@@ -516,7 +519,7 @@ class ExportEngine(
         }
         val mediaItem = mediaItemBuilder.build()
 
-        val videoEffects = buildClipEffects(clip)
+        val videoEffects = buildClipEffects(clip, isOverlay)
         val audioProcessors = mutableListOf<AudioProcessor>()
         val removeAudio = muteTrack || clip.isMuted || clip.isFreezeFrame || isStill
         if (!removeAudio && (abs(clip.volume - 1f) > 0.04f || clip.fadeInMs > 0L || clip.fadeOutMs > 0L)) {
@@ -542,7 +545,7 @@ class ExportEngine(
             .build()
     }
 
-    private fun buildClipEffects(clip: VideoClip): List<Effect> {
+    private fun buildClipEffects(clip: VideoClip, isOverlay: Boolean = false): List<Effect> {
         val effects = mutableListOf<Effect>()
 
         if (clip.cropLeft > 0.01f || clip.cropTop > 0.01f || clip.cropRight < 0.99f || clip.cropBottom < 0.99f) {
@@ -590,6 +593,25 @@ class ExportEngine(
                 effects.add(Contrast(0.14f))
                 effects.add(HslAdjustment.Builder().adjustSaturation(38f).build())
             }
+            ImageFilterPreset.DEEP_FRIED -> {
+                effects.add(Contrast(0.45f))
+                effects.add(HslAdjustment.Builder().adjustSaturation(85f).build())
+                effects.add(RgbAdjustment.Builder().setRedScale(1.25f).setBlueScale(0.75f).build())
+            }
+            ImageFilterPreset.RED_RAGE -> {
+                effects.add(Contrast(0.25f))
+                effects.add(RgbAdjustment.Builder().setRedScale(1.45f).setGreenScale(0.62f).setBlueScale(0.58f).build())
+            }
+            ImageFilterPreset.TEAL_ORANGE -> {
+                effects.add(RgbAdjustment.Builder().setRedScale(1.16f).setGreenScale(1.02f).setBlueScale(1.18f).build())
+            }
+            ImageFilterPreset.SEPIA_GOLD -> {
+                effects.add(HslAdjustment.Builder().adjustSaturation(-55f).build())
+                effects.add(RgbAdjustment.Builder().setRedScale(1.18f).setGreenScale(1.04f).setBlueScale(0.72f).build())
+            }
+            ImageFilterPreset.INVERT -> {
+                effects.add(RgbFilter.createInvertedFilter())
+            }
             else -> {}
         }
         if (!clip.isImageClip && clip.chromaKeyEnabled) {
@@ -597,6 +619,16 @@ class ExportEngine(
                 ChromaKeyGlEffect(
                     keyColorHex = clip.chromaKeyColorHex,
                     similarity = clip.chromaKeySimilarity
+                )
+            )
+        }
+        if (isOverlay && (clip.pipCornerRadiusDp > 0.5f || clip.pipBorderWidthDp > 0.25f || clip.pipShadowEnabled)) {
+            effects.add(
+                PipFrameGlEffect(
+                    cornerRadiusDp = clip.pipCornerRadiusDp,
+                    borderWidthDp = clip.pipBorderWidthDp,
+                    borderColorHex = clip.pipBorderColorHex,
+                    shadowEnabled = clip.pipShadowEnabled
                 )
             )
         }

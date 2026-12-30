@@ -121,6 +121,8 @@ object CutoutEngine {
     /**
      * Erases or restores pixels along a freehand brush stroke.
      * [restore] uses a [BitmapShader] backed by [original] to paint back untouched image pixels.
+     * [brushHardness] separates per-stroke edge softness (0f = soft hair brush, 1f = sharp clothing edge)
+     * from the global [featherPx] slider.
      */
     fun applyBrushStroke(
         working: Bitmap,
@@ -128,7 +130,8 @@ object CutoutEngine {
         normalizedPoints: List<Pair<Float, Float>>,
         radiusFraction: Float,
         restore: Boolean,
-        featherPx: Float = 0f
+        featherPx: Float = 0f,
+        brushHardness: Float = 0.75f
     ): Bitmap {
         if (normalizedPoints.isEmpty()) return working.copy(Bitmap.Config.ARGB_8888, true)
         val out = working.copy(Bitmap.Config.ARGB_8888, true)
@@ -136,14 +139,20 @@ object CutoutEngine {
         val w = out.width.toFloat()
         val h = out.height.toFloat()
         val strokeWidthPx = (radiusFraction.coerceIn(0.01f, 0.25f) * minOf(w, h) * 2f).coerceAtLeast(6f)
+        val clampedHardness = brushHardness.coerceIn(0f, 1f)
+        val strokeBlurPx = if (clampedHardness < 0.96f) {
+            ((1f - clampedHardness) * (strokeWidthPx * 0.38f)).coerceIn(0.5f, 26f)
+        } else {
+            featherPx.coerceIn(0f, 24f)
+        }
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = strokeWidthPx
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            if (featherPx >= 1f) {
-                maskFilter = BlurMaskFilter(featherPx.coerceIn(1f, 24f), BlurMaskFilter.Blur.NORMAL)
+            if (strokeBlurPx >= 1f) {
+                maskFilter = BlurMaskFilter(strokeBlurPx, BlurMaskFilter.Blur.NORMAL)
             }
             if (restore) {
                 val matchedOriginal = if (original.width == out.width && original.height == out.height) {
@@ -184,6 +193,109 @@ object CutoutEngine {
     }
 
     /**
+     * Softens the cutout's alpha silhouette uniformly using [featherPx] blur without altering solid interiors.
+     */
+    fun applyGlobalEdgeFeather(working: Bitmap, featherPx: Float): Bitmap {
+        val radius = featherPx.coerceIn(0f, 24f)
+        if (radius < 0.75f) return working.copy(Bitmap.Config.ARGB_8888, true)
+        val w = working.width
+        val h = working.height
+        val alphaMask = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val maskCanvas = Canvas(alphaMask)
+        val blurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            maskFilter = BlurMaskFilter(radius, BlurMaskFilter.Blur.NORMAL)
+        }
+        val extracted = working.extractAlpha()
+        maskCanvas.drawBitmap(extracted, 0f, 0f, blurPaint)
+        extracted.recycle()
+
+        val out = working.copy(Bitmap.Config.ARGB_8888, true)
+        val outCanvas = Canvas(out)
+        val dstIn = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+        }
+        outCanvas.drawBitmap(alphaMask, 0f, 0f, dstIn)
+        alphaMask.recycle()
+        return out
+    }
+
+    /**
+     * Strips bright/colored background halos around hair & shoulders by contracting the outer
+     * alpha edge by [contractPx] pixels (1..3) and pulling semi-transparent edge colors toward
+     * their nearest opaque interior pixel.
+     */
+    fun contractAndDefringe(working: Bitmap, contractPx: Int = 1): Bitmap {
+        val r = contractPx.coerceIn(1, 3)
+        val w = working.width
+        val h = working.height
+        val total = w * h
+        val src = IntArray(total)
+        working.getPixels(src, 0, w, 0, 0, w, h)
+        val dst = src.copyOf()
+
+        for (y in 0 until h) {
+            val yMin = (y - r).coerceAtLeast(0)
+            val yMax = (y + r).coerceAtMost(h - 1)
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val idx = rowOff + x
+                val c = src[idx]
+                val a = Color.alpha(c)
+                if (a == 0) continue
+
+                val xMin = (x - r).coerceAtLeast(0)
+                val xMax = (x + r).coerceAtMost(w - 1)
+                var minAlpha = a
+                var nearOpaqueR = Color.red(c)
+                var nearOpaqueG = Color.green(c)
+                var nearOpaqueB = Color.blue(c)
+                var foundOpaque = false
+                var bestDistSq = Int.MAX_VALUE
+
+                for (ny in yMin..yMax) {
+                    val nRow = ny * w
+                    for (nx in xMin..xMax) {
+                        val nc = src[nRow + nx]
+                        val na = Color.alpha(nc)
+                        if (na < minAlpha) minAlpha = na
+                        if (na >= 240 && a < 240) {
+                            val dSq = (nx - x) * (nx - x) + (ny - y) * (ny - y)
+                            if (dSq < bestDistSq) {
+                                bestDistSq = dSq
+                                nearOpaqueR = Color.red(nc)
+                                nearOpaqueG = Color.green(nc)
+                                nearOpaqueB = Color.blue(nc)
+                                foundOpaque = true
+                            }
+                        }
+                    }
+                }
+
+                // Contract outer fringe alpha slightly & blend edge RGB toward interior color
+                val newAlpha = if (minAlpha == 0 && a < 250) {
+                    (minAlpha * 0.25f).toInt()
+                } else {
+                    minAlpha
+                }
+                if (newAlpha == 0) {
+                    dst[idx] = 0
+                } else if (foundOpaque && a < 240) {
+                    val nr = ((Color.red(c) + nearOpaqueR * 3) / 4).coerceIn(0, 255)
+                    val ng = ((Color.green(c) + nearOpaqueG * 3) / 4).coerceIn(0, 255)
+                    val nb = ((Color.blue(c) + nearOpaqueB * 3) / 4).coerceIn(0, 255)
+                    dst[idx] = Color.argb(newAlpha, nr, ng, nb)
+                } else {
+                    dst[idx] = Color.argb(newAlpha, Color.red(c), Color.green(c), Color.blue(c))
+                }
+            }
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(dst, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
      * Erases contiguous pixels matching the sampled color at ([normX], [normY]) using an
      * iterative BFS queue (no recursion / stack overflow), or removes matching color globally
      * when [globalKey] is true.
@@ -213,6 +325,111 @@ object CutoutEngine {
         tolerance: Float
     ): Bitmap {
         return eraseMatchingColor(working, targetColor, 0, 0, tolerance, globalKey = true)
+    }
+
+    /**
+     * One-tap offline background removal: floods inward from all 4 opaque corner pixels
+     * using their own sampled color so same-colored interior subject details stay intact.
+     */
+    fun removeEdgeBackground(
+        working: Bitmap,
+        tolerance: Float
+    ): Bitmap {
+        val w = working.width
+        val h = working.height
+        val total = w * h
+        val pixels = IntArray(total)
+        working.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val thresh = tolerance.coerceIn(0.03f, 0.75f)
+        val soft = 0.06f
+        val outer = thresh + soft
+        val queue = IntArray(total)
+        val corners = listOf(0, w - 1, (h - 1) * w, (h - 1) * w + (w - 1))
+
+        for (cornerIdx in corners) {
+            val seed = pixels[cornerIdx]
+            if (Color.alpha(seed) == 0) continue
+            val tR = Color.red(seed) / 255f
+            val tG = Color.green(seed) / 255f
+            val tB = Color.blue(seed) / 255f
+            val visited = BooleanArray(total)
+            var head = 0
+            var tail = 0
+            queue[tail++] = cornerIdx
+            visited[cornerIdx] = true
+            while (head < tail) {
+                val idx = queue[head++]
+                val c = pixels[idx]
+                val a = Color.alpha(c)
+                if (a == 0) continue
+                val dr = (Color.red(c) / 255f) - tR
+                val dg = (Color.green(c) / 255f) - tG
+                val db = (Color.blue(c) / 255f) - tB
+                val d = sqrt(dr * dr + dg * dg + db * db) / 1.7320508f
+                if (d <= thresh) {
+                    pixels[idx] = 0
+                    val x = idx % w
+                    val y = idx / w
+                    if (x > 0 && !visited[idx - 1]) { visited[idx - 1] = true; queue[tail++] = idx - 1 }
+                    if (x < w - 1 && !visited[idx + 1]) { visited[idx + 1] = true; queue[tail++] = idx + 1 }
+                    if (y > 0 && !visited[idx - w]) { visited[idx - w] = true; queue[tail++] = idx - w }
+                    if (y < h - 1 && !visited[idx + w]) { visited[idx + w] = true; queue[tail++] = idx + w }
+                } else if (d < outer) {
+                    val factor = ((d - thresh) / soft).coerceIn(0f, 1f)
+                    pixels[idx] = Color.argb((a * factor).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+                }
+            }
+        }
+
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * Wraps a crisp die-cut sticker outline around a transparent cutout bitmap.
+     * Expands output bounds by the outline width so edges never clip.
+     */
+    fun applyStickerOutline(
+        bitmap: Bitmap,
+        outlineWidthPx: Float,
+        outlineColor: Int
+    ): Bitmap {
+        val radius = outlineWidthPx.coerceIn(0f, 40f)
+        if (radius < 0.5f) return bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val pad = kotlin.math.ceil(radius.toDouble()).toInt() + 2
+        val outW = bitmap.width + pad * 2
+        val outH = bitmap.height + pad * 2
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+
+        // Create solid-tinted silhouette bitmap for crisp alpha outline stamping
+        val tintBmp = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        val tintCanvas = Canvas(tintBmp)
+        tintCanvas.drawBitmap(bitmap, 0f, 0f, null)
+        tintCanvas.drawColor(outlineColor, PorterDuff.Mode.SRC_IN)
+
+        val stepsOuter = 16
+        val stampPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        for (i in 0 until stepsOuter) {
+            val angle = 2.0 * Math.PI * i / stepsOuter
+            val ox = (kotlin.math.cos(angle) * radius).toFloat()
+            val oy = (kotlin.math.sin(angle) * radius).toFloat()
+            canvas.drawBitmap(tintBmp, pad + ox, pad + oy, stampPaint)
+        }
+        if (radius > 6f) {
+            val innerR = radius * 0.55f
+            for (i in 0 until 8) {
+                val angle = 2.0 * Math.PI * i / 8
+                val ox = (kotlin.math.cos(angle) * innerR).toFloat()
+                val oy = (kotlin.math.sin(angle) * innerR).toFloat()
+                canvas.drawBitmap(tintBmp, pad + ox, pad + oy, stampPaint)
+            }
+        }
+        tintBmp.recycle()
+        canvas.drawBitmap(bitmap, pad.toFloat(), pad.toFloat(), stampPaint)
+        return out
     }
 
     private fun eraseMatchingColor(

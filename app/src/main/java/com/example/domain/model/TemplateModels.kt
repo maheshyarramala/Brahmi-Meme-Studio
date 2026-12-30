@@ -1,6 +1,7 @@
 package com.example.domain.model
 
 enum class TemplateCategory(val label: String) {
+    CREATOR_STYLES("Creator Styles"),
     REACTION("Reaction"),
     INDIAN_COMEDY("Indian Comedy"),
     TELUGU("Telugu"),

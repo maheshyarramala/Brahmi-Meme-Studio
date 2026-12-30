@@ -29,6 +29,7 @@ class MediaFileManager(private val context: Context) {
     val builtInSfxDir: File get() = File(context.filesDir, "builtin_sfx").apply { mkdirs() }
     val restoredMediaDir: File get() = File(context.filesDir, "restored_media").apply { mkdirs() }
     val cutoutsDir: File get() = File(context.filesDir, "cutouts").apply { mkdirs() }
+    val watermarksDir: File get() = File(context.filesDir, "watermarks").apply { mkdirs() }
     val cameraDir: File get() = File(context.cacheDir, "camera").apply { mkdirs() }
     val shareCacheDir: File get() = File(context.cacheDir, "exports").apply { mkdirs() }
 
@@ -160,16 +161,35 @@ class MediaFileManager(private val context: Context) {
         }.getOrNull()
     }
 
-    fun getAppStorageUsageBytes(): Long {
-        fun dirSize(dir: File): Long =
-            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        return dirSize(importsDir) +
-            dirSize(exportsDir) +
-            dirSize(thumbnailsDir) +
-            dirSize(fontsDir) +
-            dirSize(builtInSfxDir) +
-            dirSize(restoredMediaDir) +
-            dirSize(cutoutsDir)
+    data class StorageBreakdown(
+        val exportsBytes: Long = 0L,
+        val importsBytes: Long = 0L,
+        val cutoutsBytes: Long = 0L,
+        val thumbnailsBytes: Long = 0L,
+        val otherBytes: Long = 0L
+    ) {
+        val totalBytes: Long get() = exportsBytes + importsBytes + cutoutsBytes + thumbnailsBytes + otherBytes
+    }
+
+    private fun dirSize(dir: File): Long =
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    fun getStorageBreakdown(): StorageBreakdown = StorageBreakdown(
+        exportsBytes = dirSize(exportsDir),
+        importsBytes = dirSize(importsDir),
+        cutoutsBytes = dirSize(cutoutsDir),
+        thumbnailsBytes = dirSize(thumbnailsDir),
+        otherBytes = dirSize(fontsDir) + dirSize(builtInSfxDir) + dirSize(restoredMediaDir)
+    )
+
+    fun getAppStorageUsageBytes(): Long = getStorageBreakdown().totalBytes
+
+    fun clearExports() {
+        exportsDir.listFiles()?.forEach { it.delete() }
+    }
+
+    fun clearThumbnails() {
+        thumbnailsDir.listFiles()?.forEach { it.delete() }
     }
 
     fun clearExportCache() {

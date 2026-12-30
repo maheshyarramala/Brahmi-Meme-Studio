@@ -26,12 +26,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,11 +56,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import com.example.ui.components.AnimatedFavoriteIcon
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.horizontalScrollFade
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.common.CanvasPresets
 import com.example.core.rendering.ImageRenderEngine
 import com.example.domain.model.AppFont
 import com.example.domain.model.MemeTemplate
@@ -86,8 +93,21 @@ fun TemplatePreviewSurface(
     targetWidthPx: Int = 320,
     targetHeightPx: Int = 240
 ) {
+    val preset = remember(template.canvasPresetId) { CanvasPresets.byId(template.canvasPresetId) }
+    val renderSize = remember(preset.id, targetWidthPx, targetHeightPx) {
+        val maxSide = maxOf(targetWidthPx, targetHeightPx).coerceIn(160, 480)
+        if (preset.widthPx >= preset.heightPx) {
+            val h = (maxSide * preset.heightPx.toFloat() / preset.widthPx.coerceAtLeast(1)).toInt().coerceAtLeast(96)
+            maxSide to h
+        } else {
+            val w = (maxSide * preset.widthPx.toFloat() / preset.heightPx.coerceAtLeast(1)).toInt().coerceAtLeast(96)
+            w to maxSide
+        }
+    }
+    val renderW = renderSize.first
+    val renderH = renderSize.second
     val fontsKey = remember(fonts) { fonts.joinToString(",") { it.id }.hashCode() }
-    val cacheKey = "${template.id}_${template.customDocumentJson?.hashCode() ?: 0}_${fontsKey}_${targetWidthPx}x$targetHeightPx"
+    val cacheKey = "${template.id}_${template.customDocumentJson?.hashCode() ?: 0}_${fontsKey}_${renderW}x$renderH"
     var previewBmp by remember(cacheKey) { mutableStateOf(TemplatePreviewCache.bitmaps.get(cacheKey)) }
     LaunchedEffect(cacheKey, renderEngine) {
         if (previewBmp == null && renderEngine != null) {
@@ -96,8 +116,8 @@ fun TemplatePreviewSurface(
                     val doc = template.buildDocument()
                     renderEngine.renderDocumentToBitmap(
                         document = doc,
-                        targetWidthPx = targetWidthPx,
-                        targetHeightPx = targetHeightPx,
+                        targetWidthPx = renderW,
+                        targetHeightPx = renderH,
                         customFonts = fonts,
                         selectedLayerId = null,
                         drawSafeArea = false
@@ -111,19 +131,23 @@ fun TemplatePreviewSurface(
         }
     }
 
+    val isNonSquare = preset.widthPx != preset.heightPx
     Box(
         modifier = modifier.background(
-            Brush.linearGradient(
-                listOf(Color(template.primaryBgHex), Color(template.secondaryBgHex))
-            )
-        )
+            if (isNonSquare) {
+                Brush.linearGradient(listOf(Color(0xFF0E1118), Color(0xFF171C28)))
+            } else {
+                Brush.linearGradient(listOf(Color(template.primaryBgHex), Color(template.secondaryBgHex)))
+            }
+        ),
+        contentAlignment = Alignment.Center
     ) {
         val bmp = previewBmp
         if (bmp != null && !bmp.isRecycled) {
             Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = template.title,
-                contentScale = ContentScale.Crop,
+                contentScale = if (isNonSquare) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -170,9 +194,7 @@ fun TemplatesScreen(
                 TemplatePreviewCache.bitmaps.evictAll()
             }
             override fun onTrimMemory(level: Int) {
-                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
-                    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
-                ) {
+                if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
                     TemplatePreviewCache.bitmaps.evictAll()
                 }
             }
@@ -185,8 +207,10 @@ fun TemplatesScreen(
     var selectedCategory by remember { mutableStateOf<TemplateCategory?>(null) }
     var filterMode by remember { mutableStateOf("ALL") } // ALL, FAV, RECENT, CUSTOM
     var languageFilter by remember { mutableStateOf("ALL") } // ALL, EN, TE, HI
+    var aspectFilter by remember { mutableStateOf("ALL") } // ALL, 1:1, 4:5, 9:16, 16:9
+    val hapticView = LocalView.current
 
-    val filtered = remember(templates, searchQuery, selectedCategory, filterMode, languageFilter, favoriteIds, recentIds) {
+    val filtered = remember(templates, searchQuery, selectedCategory, filterMode, languageFilter, aspectFilter, favoriteIds, recentIds) {
         val base = when (filterMode) {
             "FAV" -> templates.filter { it.id in favoriteIds }
             "RECENT" -> recentIds.mapNotNull { id -> templates.find { it.id == id } }
@@ -198,13 +222,22 @@ fun TemplatesScreen(
             val matchLang = languageFilter == "ALL" ||
                 tpl.languageHint.equals(languageFilter, ignoreCase = true) ||
                 tpl.tags.any { it.equals(languageFilter, ignoreCase = true) }
+            val preset = CanvasPresets.byId(tpl.canvasPresetId)
+            val ratio = preset.widthPx.toFloat() / preset.heightPx.coerceAtLeast(1)
+            val matchAspect = when (aspectFilter) {
+                "1:1" -> ratio in 0.92f..1.08f
+                "4:5" -> ratio in 0.72f..0.88f
+                "9:16" -> ratio < 0.68f
+                "16:9" -> ratio > 1.45f
+                else -> true
+            }
             val q = searchQuery.trim().lowercase()
             val matchQ = q.isEmpty() ||
                 tpl.title.lowercase().contains(q) ||
                 tpl.category.label.lowercase().contains(q) ||
                 tpl.tags.any { it.lowercase().contains(q) } ||
                 tpl.languageHint.lowercase().contains(q)
-            matchCat && matchLang && matchQ
+            matchCat && matchLang && matchAspect && matchQ
         }
     }
 
@@ -230,35 +263,51 @@ fun TemplatesScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search Telugu, Hindi, office, cricket...") },
+                placeholder = { Text("Search creator styles, Telugu, grid, header...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = "Search") },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth().testTag("templates_search_input")
             )
         }
 
-        // Category & Quick Filter Chips
+        // Row 1: Collections, Quick Actions & Aspect Ratios
+        val bgFade = MaterialTheme.colorScheme.background
+        val viewsScroll = rememberScrollState()
+        val facetsScroll = rememberScrollState()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .horizontalScrollFade(viewsScroll, bgFade)
+                .horizontalScroll(viewsScroll)
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
-                selected = filterMode == "ALL" && selectedCategory == null && languageFilter == "ALL",
-                onClick = { filterMode = "ALL"; selectedCategory = null; languageFilter = "ALL" },
+                selected = filterMode == "ALL" && selectedCategory == null && languageFilter == "ALL" && aspectFilter == "ALL",
+                onClick = { filterMode = "ALL"; selectedCategory = null; languageFilter = "ALL"; aspectFilter = "ALL" },
                 label = { Text("All (${templates.size})") }
             )
-            listOf("EN" to "EN", "TE" to "TE (తెలుగు)", "HI" to "HI (हिंदी)").forEach { (code, label) ->
-                FilterChip(
-                    selected = languageFilter == code,
-                    onClick = { languageFilter = if (languageFilter == code) "ALL" else code },
-                    label = { Text(label) },
-                    modifier = Modifier.testTag("templates_lang_$code")
-                )
-            }
+            FilterChip(
+                selected = false,
+                onClick = {
+                    val pool = if (filtered.isNotEmpty()) filtered else templates
+                    if (pool.isNotEmpty()) {
+                        StudioHaptics.tick(hapticView)
+                        onSelectTemplate(pool.random())
+                    }
+                },
+                leadingIcon = { Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text("Surprise Me") },
+                modifier = Modifier.testTag("templates_surprise_btn")
+            )
             FilterChip(
                 selected = filterMode == "FAV",
                 onClick = { filterMode = if (filterMode == "FAV") "ALL" else "FAV" },
@@ -277,6 +326,36 @@ fun TemplatesScreen(
                 leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 label = { Text("My Saved ($customCount)") }
             )
+            listOf("1:1", "4:5", "9:16", "16:9").forEach { aspect ->
+                FilterChip(
+                    selected = aspectFilter == aspect,
+                    onClick = {
+                        StudioHaptics.tick(hapticView)
+                        aspectFilter = if (aspectFilter == aspect) "ALL" else aspect
+                    },
+                    label = { Text(aspect) },
+                    modifier = Modifier.testTag("templates_aspect_${aspect.replace(":", "x")}")
+                )
+            }
+        }
+
+        // Row 2: Languages & Categories
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScrollFade(facetsScroll, bgFade)
+                .horizontalScroll(facetsScroll)
+                .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("EN" to "EN", "TE" to "TE (తెలుగు)", "HI" to "HI (हिंदी)").forEach { (code, label) ->
+                FilterChip(
+                    selected = languageFilter == code,
+                    onClick = { languageFilter = if (languageFilter == code) "ALL" else code },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("templates_lang_$code")
+                )
+            }
             TemplateCategory.entries.forEach { cat ->
                 FilterChip(
                     selected = selectedCategory == cat,
@@ -284,12 +363,13 @@ fun TemplatesScreen(
                         filterMode = "ALL"
                         selectedCategory = if (selectedCategory == cat) null else cat
                     },
-                    label = { Text(cat.label) }
+                    label = { Text(cat.label) },
+                    modifier = Modifier.testTag("templates_category_${cat.name}")
                 )
             }
         }
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         if (filtered.isEmpty()) {
             Box(
@@ -308,7 +388,7 @@ fun TemplatesScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Button(onClick = { searchQuery = ""; selectedCategory = null; filterMode = "ALL"; languageFilter = "ALL" }) {
+                    Button(onClick = { searchQuery = ""; selectedCategory = null; filterMode = "ALL"; languageFilter = "ALL"; aspectFilter = "ALL" }) {
                         Text("Show All Templates")
                     }
                 }
@@ -359,7 +439,7 @@ private fun TemplateGridCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(4f / 3f)
+                    .aspectRatio(1f)
             ) {
                 TemplatePreviewSurface(
                     template = template,
@@ -377,21 +457,26 @@ private fun TemplateGridCard(
                     Text(
                         text = if (template.isUserTemplate) "SAVED" else template.languageHint,
                         style = MaterialTheme.typography.labelSmall,
-                        color = ElectricCyan,
+                        color = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
 
+                val favHapticView = androidx.compose.ui.platform.LocalView.current
                 IconButton(
-                    onClick = onToggleFavorite,
+                    onClick = {
+                        StudioHaptics.tick(favHapticView)
+                        onToggleFavorite()
+                    },
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     Surface(color = Color(0x99000000), shape = CircleShape) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        AnimatedFavoriteIcon(
+                            isFavorite = isFavorite,
                             contentDescription = "Favorite template",
-                            tint = if (isFavorite) StudioCoral else Color.White,
-                            modifier = Modifier.padding(5.dp).size(18.dp)
+                            inactiveTint = Color.White,
+                            iconSize = 18.dp,
+                            modifier = Modifier.padding(5.dp)
                         )
                     }
                 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -65,6 +68,9 @@ import com.example.core.typography.FontCatalog
 import com.example.domain.model.AppFont
 import com.example.domain.model.FontCategory
 import com.example.domain.model.FontScript
+import com.example.ui.components.AnimatedFavoriteIcon
+import com.example.ui.components.StudioHaptics
+import com.example.ui.components.horizontalScrollFade
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.ElectricViolet
 import com.example.ui.theme.StudioCoral
@@ -117,8 +123,10 @@ fun FontStudioScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(MaterialTheme.colorScheme.background),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        Column(modifier = Modifier.fillMaxWidth().widthIn(max = 760.dp).weight(1f)) {
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -168,31 +176,37 @@ fun FontStudioScreen(
                 modifier = Modifier.fillMaxWidth().testTag("font_preview_input")
             )
 
+            val toggleScroll = rememberScrollState()
+            val bgFade = MaterialTheme.colorScheme.background
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScrollFade(toggleScroll, bgFade)
+                    .horizontalScroll(toggleScroll),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val hapticView = LocalView.current
                 FilterChip(
                     selected = previewBold,
-                    onClick = { previewBold = !previewBold },
+                    onClick = { StudioHaptics.tick(hapticView); previewBold = !previewBold },
                     label = { Text("Bold", fontWeight = FontWeight.Bold) },
                     modifier = Modifier.testTag("font_toggle_bold")
                 )
                 FilterChip(
                     selected = previewItalic,
-                    onClick = { previewItalic = !previewItalic },
+                    onClick = { StudioHaptics.tick(hapticView); previewItalic = !previewItalic },
                     label = { Text("Italic", fontStyle = FontStyle.Italic) },
                     modifier = Modifier.testTag("font_toggle_italic")
                 )
                 FilterChip(
                     selected = previewStroke,
-                    onClick = { previewStroke = !previewStroke },
+                    onClick = { StudioHaptics.tick(hapticView); previewStroke = !previewStroke },
                     label = { Text("Stroke") },
                     modifier = Modifier.testTag("font_toggle_stroke")
                 )
                 FilterChip(
                     selected = previewShadow,
-                    onClick = { previewShadow = !previewShadow },
+                    onClick = { StudioHaptics.tick(hapticView); previewShadow = !previewShadow },
                     label = { Text("Shadow") },
                     modifier = Modifier.testTag("font_toggle_shadow")
                 )
@@ -203,16 +217,26 @@ fun FontStudioScreen(
                 onValueChange = { search = it },
                 placeholder = { Text("Search Anton, Telugu, Hindi, Serif...") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = if (search.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { search = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth().testTag("font_search_input")
             )
         }
 
+        val catScroll = rememberScrollState()
+        val catBgFade = MaterialTheme.colorScheme.background
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
+                .horizontalScrollFade(catScroll, catBgFade)
+                .horizontalScroll(catScroll)
                 .padding(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -247,6 +271,7 @@ fun FontStudioScreen(
                     onDelete = if (font.isCustom) { { onDeleteCustomFont(font.id) } } else null
                 )
             }
+        }
         }
     }
 }
@@ -287,7 +312,7 @@ private fun FontCatalogCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(font.displayName, style = MaterialTheme.typography.titleSmall, color = ElectricCyan)
+                    Text(font.displayName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(6.dp)) {
                         Text(font.category.label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                     }
@@ -296,19 +321,22 @@ private fun FontCatalogCard(
                             Text(
                                 if (font.supportsTelugu) "TE" else "HI",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFD9CFFF),
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onToggleFavorite) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    val favHapticView = LocalView.current
+                    IconButton(onClick = {
+                        StudioHaptics.tick(favHapticView)
+                        onToggleFavorite()
+                    }) {
+                        AnimatedFavoriteIcon(
+                            isFavorite = isFavorite,
                             contentDescription = "Favorite font",
-                            tint = if (isFavorite) StudioCoral else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            iconSize = 20.dp
                         )
                     }
                     if (onDelete != null) {
@@ -360,8 +388,8 @@ private fun FontCatalogCard(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(font.licenseInfo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(14.dp))
-                    Text("Tap to apply", style = MaterialTheme.typography.labelSmall, color = ElectricCyan)
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(14.dp))
+                    Text("Tap to apply", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                 }
             }
         }

@@ -3,6 +3,7 @@ package com.example.feature.settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,13 +42,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.common.formatFileSize
+import com.example.core.storage.MediaFileManager
 import com.example.core.storage.ThemeMode
 import com.example.core.storage.UserSettings
+import com.example.ui.components.ResettableSliderRow
+import com.example.ui.components.StudioHaptics
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.StudioEmerald
 
@@ -65,15 +71,24 @@ fun SettingsScreen(
     onSaveToGalleryChange: (Boolean) -> Unit,
     onCreatorHandleChange: (String) -> Unit,
     onClearCache: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    storageBreakdown: MediaFileManager.StorageBreakdown = MediaFileManager.StorageBreakdown(),
+    onClearExports: () -> Unit = {},
+    onClearThumbnails: () -> Unit = {}
 ) {
-    var cacheClearedBanner by remember { mutableStateOf(false) }
+    var cacheClearedBanner by remember { mutableStateOf<String?>(null) }
     var handleDraft by remember(settings.creatorHandle) { mutableStateOf(settings.creatorHandle) }
 
-    LazyColumn(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .widthIn(max = 760.dp),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -88,12 +103,16 @@ fun SettingsScreen(
 
         // Theme Mode
         item {
+            val hapticView = LocalView.current
             SettingsCard(title = "Appearance") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ThemeMode.entries.forEach { mode ->
                         FilterChip(
                             selected = settings.themeMode == mode,
-                            onClick = { onThemeModeChange(mode) },
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                onThemeModeChange(mode)
+                            },
                             label = { Text(mode.label) }
                         )
                     }
@@ -136,11 +155,15 @@ fun SettingsScreen(
                         value = handleDraft,
                         onValueChange = { handleDraft = it.take(36) },
                         label = { Text("Creator handle (e.g. @brahmimemes)") },
-                        leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = ElectricCyan) },
+                        leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(onClick = { onCreatorHandleChange(handleDraft) }) {
+                    val hapticView = LocalView.current
+                    OutlinedButton(onClick = {
+                        StudioHaptics.confirm(hapticView)
+                        onCreatorHandleChange(handleDraft)
+                    }) {
                         Text("Save")
                     }
                 }
@@ -150,25 +173,31 @@ fun SettingsScreen(
         // Export Defaults
         item {
             SettingsCard(title = "Export Defaults (No Watermark)") {
+                val hapticView = LocalView.current
                 Text("Image Format", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("PNG", "JPG", "WEBP").forEach { fmt ->
                         FilterChip(
                             selected = settings.defaultImageFormat == fmt,
-                            onClick = { onImageFormatChange(fmt) },
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                onImageFormatChange(fmt)
+                            },
                             label = { Text(fmt) }
                         )
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    "Default JPG / WebP Quality: ${settings.defaultImageQuality}%",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Slider(
+                ResettableSliderRow(
+                    label = "Default JPG / WebP Quality",
+                    valueText = "${settings.defaultImageQuality}%",
                     value = settings.defaultImageQuality.toFloat(),
+                    defaultValue = 92f,
                     onValueChange = { onImageQualityChange(it.toInt()) },
-                    valueRange = 40f..100f
+                    valueRange = 40f..100f,
+                    resetEpsilon = 0.5f,
+                    sliderTestTag = "settings_quality_slider",
+                    resetTestTag = "settings_reset_quality"
                 )
                 Spacer(Modifier.height(6.dp))
                 Text("Default Video Resolution", style = MaterialTheme.typography.labelLarge)
@@ -176,7 +205,10 @@ fun SettingsScreen(
                     listOf("HD_720P" to "720p", "FHD_1080P" to "1080p", "UHD_1440P" to "1440p").forEach { (key, label) ->
                         FilterChip(
                             selected = settings.defaultVideoResolution == key,
-                            onClick = { onVideoResolutionChange(key) },
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                onVideoResolutionChange(key)
+                            },
                             label = { Text(label) }
                         )
                     }
@@ -187,7 +219,10 @@ fun SettingsScreen(
                     listOf(24, 30, 60).forEach { fps ->
                         FilterChip(
                             selected = settings.defaultVideoFps == fps,
-                            onClick = { onVideoFpsChange(fps) },
+                            onClick = {
+                                StudioHaptics.tick(hapticView)
+                                onVideoFpsChange(fps)
+                            },
                             label = { Text("$fps FPS") }
                         )
                     }
@@ -210,14 +245,14 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = ElectricCyan)
+                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         Column {
                             Text("Private Workspace Usage", style = MaterialTheme.typography.titleSmall)
-                            Text(formatFileSize(storageUsageBytes), style = MaterialTheme.typography.bodyMedium, color = ElectricCyan)
+                            Text(formatFileSize(storageUsageBytes), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
                     OutlinedButton(
-                        onClick = { onClearCache(); cacheClearedBanner = true },
+                        onClick = { onClearCache(); cacheClearedBanner = "Temporary capture & share cache cleared." },
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                     ) {
                         Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -225,8 +260,40 @@ fun SettingsScreen(
                         Text("Clear Cache")
                     }
                 }
-                if (cacheClearedBanner) {
-                    Text("Temporary capture & share cache cleared.", style = MaterialTheme.typography.labelSmall, color = StudioEmerald)
+                Spacer(Modifier.height(4.dp))
+                StorageBreakdownRow(
+                    label = "Exports",
+                    bytes = storageBreakdown.exportsBytes,
+                    onClear = if (storageBreakdown.exportsBytes > 0L) {
+                        { onClearExports(); cacheClearedBanner = "Exported copies cleared. Saved projects preserved." }
+                    } else null,
+                    clearTag = "settings_clear_exports"
+                )
+                StorageBreakdownRow(
+                    label = "Imports",
+                    bytes = storageBreakdown.importsBytes
+                )
+                StorageBreakdownRow(
+                    label = "Cutouts",
+                    bytes = storageBreakdown.cutoutsBytes
+                )
+                StorageBreakdownRow(
+                    label = "Thumbnails",
+                    bytes = storageBreakdown.thumbnailsBytes,
+                    onClear = if (storageBreakdown.thumbnailsBytes > 0L) {
+                        { onClearThumbnails(); cacheClearedBanner = "Thumbnail cache cleared." }
+                    } else null,
+                    clearTag = "settings_clear_thumbnails"
+                )
+                if (storageBreakdown.otherBytes > 0L) {
+                    StorageBreakdownRow(
+                        label = "Other",
+                        bytes = storageBreakdown.otherBytes
+                    )
+                }
+                val bannerMsg = cacheClearedBanner
+                if (bannerMsg != null) {
+                    Text(bannerMsg, style = MaterialTheme.typography.labelSmall, color = StudioEmerald)
                 }
             }
         }
@@ -277,7 +344,7 @@ fun SettingsScreen(
                         Text(
                             text = "BRAHMI MEME STUDIO",
                             style = MaterialTheme.typography.titleSmall,
-                            color = ElectricCyan
+                            color = MaterialTheme.colorScheme.secondary
                         )
                         Text(
                             text = "Version 2.0 (Batch G) • Native Kotlin + Media3",
@@ -293,6 +360,7 @@ fun SettingsScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -327,5 +395,45 @@ private fun SettingToggleRow(
             Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun StorageBreakdownRow(
+    label: String,
+    bytes: Long,
+    onClear: (() -> Unit)? = null,
+    clearTag: String? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = formatFileSize(bytes),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (onClear != null) {
+                OutlinedButton(
+                    onClick = onClear,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = if (clearTag != null) Modifier.testTag(clearTag) else Modifier
+                ) {
+                    Text("Clear", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
     }
 }

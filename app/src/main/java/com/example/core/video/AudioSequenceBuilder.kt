@@ -121,6 +121,7 @@ class EnvelopeGainAudioProcessor(
         }
     }
 
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onFlush() {
         framesProcessed = 0L
         echoBuffer.fill(0f)

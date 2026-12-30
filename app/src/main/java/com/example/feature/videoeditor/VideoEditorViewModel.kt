@@ -29,6 +29,7 @@ import com.example.domain.model.ExportState
 import com.example.domain.model.ImageFilterPreset
 import com.example.domain.model.Keyframe
 import com.example.domain.model.KeyframeEasing
+import com.example.domain.model.SafeAreaPreset
 import com.example.domain.model.TextOverlayClip
 import com.example.domain.model.TrackType
 import com.example.domain.model.TransitionType
@@ -56,6 +57,9 @@ data class VideoEditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val isImporting: Boolean = false,
+    val isCropModeActive: Boolean = false,
+    val isLoopPlayback: Boolean = false,
+    val recentColors: List<Long> = emptyList(),
     val statusMessage: String? = null
 ) {
     val totalDurationMs: Long get() = TimelineEngine.computeTotalDurationMs(project)
@@ -103,7 +107,8 @@ class VideoEditorViewModel(
             canvasPresetId = preset.id,
             canvasWidthPx = preset.widthPx,
             canvasHeightPx = preset.heightPx,
-            showSafeArea = showSafeArea
+            showSafeArea = showSafeArea,
+            safeAreaPreset = if (showSafeArea) SafeAreaPreset.IG_REEL else SafeAreaPreset.NONE
         )
         loadProject(doc)
     }
@@ -133,7 +138,11 @@ class VideoEditorViewModel(
     }
 
     fun selectTool(tool: String) {
-        _uiState.value = _uiState.value.copy(activeTool = tool)
+        val keepCrop = tool == "CLIP" || tool == "PIP"
+        _uiState.value = _uiState.value.copy(
+            activeTool = tool,
+            isCropModeActive = if (keepCrop) _uiState.value.isCropModeActive else false
+        )
     }
 
     fun setZoom(dpPerSecond: Float) {
@@ -609,6 +618,66 @@ class VideoEditorViewModel(
         commit { ClipManager.setTransition(it, selId, transition) }
     }
 
+    fun applyFilterToAllMainClips(filter: ImageFilterPreset) {
+        commit { doc ->
+            doc.copy(
+                tracks = doc.tracks.map { track ->
+                    if (track.type == TrackType.MAIN_VIDEO) {
+                        track.copy(videoClips = track.videoClips.map { it.copy(filterPreset = filter) })
+                    } else track
+                }
+            )
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Applied ${filter.label} to all main clips")
+    }
+
+    fun applyTransitionToAllMainClips(transition: TransitionType, durationMs: Long? = null) {
+        commit { doc ->
+            doc.copy(
+                tracks = doc.tracks.map { track ->
+                    if (track.type == TrackType.MAIN_VIDEO) {
+                        track.copy(
+                            videoClips = track.videoClips.map {
+                                it.copy(
+                                    transitionIn = transition,
+                                    transitionDurationMs = durationMs ?: it.transitionDurationMs
+                                )
+                            }
+                        )
+                    } else track
+                }
+            )
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Applied ${transition.label} transition to all clips")
+    }
+
+    fun setCropModeActive(active: Boolean) {
+        _uiState.value = _uiState.value.copy(isCropModeActive = active)
+    }
+
+    fun commitSelectedVideoCrop(left: Float, top: Float, right: Float, bottom: Float, exitCropMode: Boolean = true) {
+        val selId = _uiState.value.selectedClipId ?: return
+        val safe = com.example.core.rendering.CropGeometry.clampRect(
+            com.example.core.rendering.NormalizedCropRect(left, top, right, bottom)
+        )
+        commit(recordUndo = exitCropMode) { doc ->
+            TimelineEngine.updateVideoClip(doc, { clip ->
+                clip.copy(
+                    cropLeft = safe.left,
+                    cropTop = safe.top,
+                    cropRight = safe.right,
+                    cropBottom = safe.bottom
+                )
+            }, selId)
+        }
+        if (exitCropMode) {
+            _uiState.value = _uiState.value.copy(
+                isCropModeActive = false,
+                statusMessage = "Video crop applied (${(safe.width * 100).toInt()}% × ${(safe.height * 100).toInt()}%)"
+            )
+        }
+    }
+
     fun updateSelectedVideoClip(recordUndo: Boolean = false, transform: (VideoClip) -> VideoClip) {
         val selId = _uiState.value.selectedClipId ?: return
         commit(recordUndo = recordUndo) { TimelineEngine.updateVideoClip(it, transform, selId) }
@@ -743,6 +812,47 @@ class VideoEditorViewModel(
         }
     }
 
+    fun duplicateSelectedTextClip() {
+        val sel = _uiState.value.selectedTextClip ?: return
+        val copy = sel.copy(
+            id = com.example.core.common.newId("tclip"),
+            y = (sel.y + 0.08f).coerceAtMost(0.92f)
+        )
+        commit { doc -> TimelineEngine.addTextClip(doc, copy) }
+        _uiState.value = _uiState.value.copy(selectedTextClipId = copy.id, statusMessage = "Duplicated caption")
+    }
+
+    fun snapSelectedTextStartToPlayhead() {
+        val selId = _uiState.value.selectedTextClipId ?: return
+        val now = playhead.positionMs.value
+        commit { doc ->
+            val current = doc.tracks.flatMap { it.textClips }.firstOrNull { it.id == selId } ?: return@commit doc
+            TimelineEngine.updateTextClip(doc, current.copy(timelineStartMs = now.coerceAtLeast(0L)))
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Caption start snapped to ${com.example.core.common.formatTimeMs(now)}")
+    }
+
+    fun snapSelectedTextEndToPlayhead() {
+        val selId = _uiState.value.selectedTextClipId ?: return
+        val now = playhead.positionMs.value
+        commit { doc ->
+            val current = doc.tracks.flatMap { it.textClips }.firstOrNull { it.id == selId } ?: return@commit doc
+            val newDur = (now - current.timelineStartMs).coerceAtLeast(400L)
+            TimelineEngine.updateTextClip(doc, current.copy(durationMs = newDur))
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Caption end snapped to ${com.example.core.common.formatTimeMs(now)}")
+    }
+
+    fun spanSelectedTextFullTimeline() {
+        val selId = _uiState.value.selectedTextClipId ?: return
+        val total = _uiState.value.totalDurationMs.coerceAtLeast(1000L)
+        commit { doc ->
+            val current = doc.tracks.flatMap { it.textClips }.firstOrNull { it.id == selId } ?: return@commit doc
+            TimelineEngine.updateTextClip(doc, current.copy(timelineStartMs = 0L, durationMs = total))
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Caption set to full video duration")
+    }
+
     fun moveTextClipBy(clipId: String, dxFraction: Float, dyFraction: Float) {
         transformTextClip(clipId, dxFraction, dyFraction, 1f, 0f)
     }
@@ -796,7 +906,70 @@ class VideoEditorViewModel(
     }
 
     fun toggleSafeArea() {
-        commit(recordUndo = false) { it.copy(showSafeArea = !it.showSafeArea) }
+        val cur = _uiState.value.project
+        val nextPreset = if (cur.safeAreaPreset == SafeAreaPreset.NONE && !cur.showSafeArea) {
+            SafeAreaPreset.IG_REEL
+        } else {
+            val entries = SafeAreaPreset.entries
+            val nextIdx = (entries.indexOf(cur.safeAreaPreset) + 1) % entries.size
+            entries[nextIdx]
+        }
+        setSafeAreaPreset(nextPreset)
+    }
+
+    fun setSafeAreaPreset(preset: SafeAreaPreset) {
+        commit(recordUndo = false) {
+            it.copy(
+                safeAreaPreset = preset,
+                showSafeArea = preset != SafeAreaPreset.NONE
+            )
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Safe Zone: ${preset.label}")
+    }
+
+    fun recordRecentColor(colorHex: Long) {
+        val opaque = (0xFFL shl 24) or (colorHex and 0x00FFFFFFL)
+        val rgb = opaque and 0x00FFFFFFL
+        val updated = listOf(opaque) + _uiState.value.recentColors.filterNot { (it and 0x00FFFFFFL) == rgb }
+        _uiState.value = _uiState.value.copy(recentColors = updated.take(8))
+    }
+
+    fun clearRecentColors() {
+        if (_uiState.value.recentColors.isEmpty()) return
+        _uiState.value = _uiState.value.copy(recentColors = emptyList(), statusMessage = "Recent colors cleared")
+    }
+
+    fun toggleLoopPlayback() {
+        val next = !_uiState.value.isLoopPlayback
+        _uiState.value = _uiState.value.copy(
+            isLoopPlayback = next,
+            statusMessage = if (next) "Loop playback ON" else "Loop playback OFF"
+        )
+    }
+
+    fun stepFrame(deltaFrames: Int) {
+        val fps = _uiState.value.project.fps.coerceIn(15, 60)
+        val frameMs = (1000L / fps).coerceAtLeast(16L)
+        val total = maxOf(_uiState.value.totalDurationMs, 10_000L)
+        val next = (playhead.positionMs.value + deltaFrames * frameMs).coerceIn(0L, total)
+        playhead.setPlaying(false)
+        playhead.seekTo(next, total)
+    }
+
+    fun jumpToPrevBeat() {
+        val beats = _uiState.value.project.beatMarkersMs.sorted()
+        if (beats.isEmpty()) return
+        val cur = playhead.positionMs.value
+        val target = beats.lastOrNull { it < cur - 40L } ?: beats.last()
+        playhead.seekTo(target, maxOf(_uiState.value.totalDurationMs, 10_000L))
+    }
+
+    fun jumpToNextBeat() {
+        val beats = _uiState.value.project.beatMarkersMs.sorted()
+        if (beats.isEmpty()) return
+        val cur = playhead.positionMs.value
+        val target = beats.firstOrNull { it > cur + 40L } ?: beats.first()
+        playhead.seekTo(target, maxOf(_uiState.value.totalDurationMs, 10_000L))
     }
 
     fun toggleBlurredBg() {

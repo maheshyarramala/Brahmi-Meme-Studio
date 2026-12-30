@@ -2,9 +2,12 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -118,6 +121,7 @@ private fun MemeStudioRoot(
     val fonts by container.fontRepository.observeAllFonts().collectAsStateWithLifecycle(initialValue = emptyList())
     val exportHistory by container.exportHistoryRepository.observeHistory().collectAsStateWithLifecycle(initialValue = emptyList())
     var autosavedProject by remember { mutableStateOf<ProjectSummary?>(null) }
+    var storageBreakdown by remember { mutableStateOf(com.example.core.storage.MediaFileManager.StorageBreakdown()) }
     var storageUsageBytes by remember { mutableLongStateOf(0L) }
     var backupStatusMessage by remember { mutableStateOf<String?>(null) }
     var cutoutInitialImagePath by rememberSaveable { mutableStateOf<String?>(null) }
@@ -125,9 +129,11 @@ private fun MemeStudioRoot(
 
     LaunchedEffect(currentRoute) {
         autosavedProject = container.projectRepository.getLatestAutosaved()
-        storageUsageBytes = withContext(Dispatchers.IO) {
-            container.mediaFileManager.getAppStorageUsageBytes()
+        val breakdown = withContext(Dispatchers.IO) {
+            container.mediaFileManager.getStorageBreakdown()
         }
+        storageBreakdown = breakdown
+        storageUsageBytes = breakdown.totalBytes
     }
 
     val vmFactory = remember(container) {
@@ -187,8 +193,24 @@ private fun MemeStudioRoot(
         }
     }
 
+    // Placed before contentBlock so child BackHandlers (e.g. Projects multi-select) take priority
+    BackHandler(
+        enabled = currentRoute == AppRoutes.TEMPLATES ||
+            currentRoute == AppRoutes.PROJECTS ||
+            currentRoute == AppRoutes.FONT_STUDIO ||
+            currentRoute == AppRoutes.SETTINGS
+    ) {
+        navigateTo(AppRoutes.HOME)
+    }
+
     val contentBlock: @Composable (Modifier) -> Unit = { mod ->
-        when (currentRoute) {
+        Crossfade(
+            targetState = currentRoute,
+            animationSpec = tween(160),
+            label = "app_route_crossfade",
+            modifier = mod
+        ) { route ->
+        when (route) {
             AppRoutes.HOME -> HomeScreen(
                 recentProjects = projects,
                 favoriteTemplates = favoriteTemplates,
@@ -241,7 +263,7 @@ private fun MemeStudioRoot(
                 onOpenProjects = { navigateTo(AppRoutes.PROJECTS) },
                 onOpenFontStudio = { navigateTo(AppRoutes.FONT_STUDIO) },
                 onOpenSettings = { navigateTo(AppRoutes.SETTINGS) },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.TEMPLATES -> TemplatesScreen(
                 templates = templates,
@@ -256,11 +278,12 @@ private fun MemeStudioRoot(
                     navigateTo(AppRoutes.IMAGE_EDITOR)
                 },
                 onDeleteUserTemplate = { id -> scope.launch { container.templateRepository.deletePersonalTemplate(id) } },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.PROJECTS -> ProjectsScreen(
                 projects = projects,
                 exportHistory = exportHistory,
+                projectTags = settings.projectTags,
                 onOpenProject = { proj ->
                     scope.launch {
                         when (proj.type) {
@@ -280,9 +303,28 @@ private fun MemeStudioRoot(
                     }
                 },
                 onRenameProject = { id, title -> scope.launch { container.projectRepository.renameProject(id, title) } },
+                onUpdateProjectTags = { id, tags -> scope.launch { container.preferences.setProjectTags(id, tags) } },
                 onDuplicateProject = { id -> scope.launch { container.projectRepository.duplicateProject(id) } },
                 onToggleFavorite = { id, cur -> scope.launch { container.projectRepository.toggleFavorite(id, cur) } },
-                onDeleteProject = { id -> scope.launch { container.projectRepository.deleteProject(id) } },
+                onDeleteProject = { id ->
+                    scope.launch {
+                        container.projectRepository.deleteProject(id)
+                        container.preferences.removeProjectTags(setOf(id))
+                    }
+                },
+                onBatchDeleteProjects = { ids ->
+                    scope.launch {
+                        ids.forEach { container.projectRepository.deleteProject(it) }
+                        container.preferences.removeProjectTags(ids)
+                        backupStatusMessage = "Deleted ${ids.size} project(s)."
+                    }
+                },
+                onBatchFavoriteProjects = { ids, targetFav ->
+                    scope.launch {
+                        ids.forEach { container.projectRepository.toggleFavorite(it, !targetFav) }
+                        backupStatusMessage = if (targetFav) "Starred ${ids.size} project(s)." else "Unstarred ${ids.size} project(s)."
+                    }
+                },
                 onShareExport = { rec -> container.mediaFileManager.shareExportedFile(rec.outputPath, rec.mimeType) },
                 onDeleteExportRecord = { id -> scope.launch { container.exportHistoryRepository.deleteRecord(id) } },
                 backupStatusMessage = backupStatusMessage,
@@ -300,6 +342,17 @@ private fun MemeStudioRoot(
                         }
                     }
                 },
+                onBackupSelectedToUri = { uri, ids ->
+                    scope.launch {
+                        runCatching {
+                            ProjectBackupManager.exportBackupToUri(context, uri, container.database, projectIds = ids)
+                        }.onSuccess { s ->
+                            backupStatusMessage = "Backed up ${s.projectsCount} selected project(s) & ${s.mediaFilesCount} assets."
+                        }.onFailure { err ->
+                            backupStatusMessage = "Selected backup failed: ${err.localizedMessage ?: "unknown error"}"
+                        }
+                    }
+                },
                 onRestoreFromUri = { uri ->
                     scope.launch {
                         runCatching {
@@ -312,7 +365,7 @@ private fun MemeStudioRoot(
                     }
                 },
                 onClearBackupStatus = { backupStatusMessage = null },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.FONT_STUDIO -> FontStudioScreen(
                 fonts = fonts,
@@ -339,7 +392,7 @@ private fun MemeStudioRoot(
                     }
                 },
                 onDeleteCustomFont = { id -> scope.launch { container.fontRepository.deleteCustomFont(id) } },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.SETTINGS -> SettingsScreen(
                 settings = settings,
@@ -353,16 +406,38 @@ private fun MemeStudioRoot(
                 onVideoFpsChange = { scope.launch { container.preferences.setDefaultVideoFps(it) } },
                 onSaveToGalleryChange = { scope.launch { container.preferences.setSaveExportsToGallery(it) } },
                 onCreatorHandleChange = { scope.launch { container.preferences.setCreatorHandle(it) } },
+                storageBreakdown = storageBreakdown,
                 onClearCache = {
                     scope.launch {
-                        val remaining = withContext(Dispatchers.IO) {
+                        val updated = withContext(Dispatchers.IO) {
                             container.mediaFileManager.clearExportCache()
-                            container.mediaFileManager.getAppStorageUsageBytes()
+                            container.mediaFileManager.getStorageBreakdown()
                         }
-                        storageUsageBytes = remaining
+                        storageBreakdown = updated
+                        storageUsageBytes = updated.totalBytes
                     }
                 },
-                modifier = mod
+                onClearExports = {
+                    scope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            container.mediaFileManager.clearExports()
+                            container.mediaFileManager.getStorageBreakdown()
+                        }
+                        storageBreakdown = updated
+                        storageUsageBytes = updated.totalBytes
+                    }
+                },
+                onClearThumbnails = {
+                    scope.launch {
+                        val updated = withContext(Dispatchers.IO) {
+                            container.mediaFileManager.clearThumbnails()
+                            container.mediaFileManager.getStorageBreakdown()
+                        }
+                        storageBreakdown = updated
+                        storageUsageBytes = updated.totalBytes
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.IMAGE_EDITOR -> ImageEditorScreen(
                 state = imageEditorState,
@@ -382,7 +457,7 @@ private fun MemeStudioRoot(
                 },
                 onBack = { navigateTo(if (previousRoute == AppRoutes.IMAGE_EDITOR) AppRoutes.HOME else previousRoute) },
                 onShareFile = { path, mime -> container.mediaFileManager.shareExportedFile(path, mime) },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.VIDEO_EDITOR -> VideoEditorScreen(
                 state = videoEditorState,
@@ -400,7 +475,7 @@ private fun MemeStudioRoot(
                 onBack = { navigateTo(if (previousRoute == AppRoutes.VIDEO_EDITOR) AppRoutes.HOME else previousRoute) },
                 onShareFile = { path, mime -> container.mediaFileManager.shareExportedFile(path, mime) },
                 thumbnailGenerator = container.thumbnailGenerator,
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.CUTOUT_STUDIO -> CutoutStudioScreen(
                 mediaFileManager = container.mediaFileManager,
@@ -420,7 +495,7 @@ private fun MemeStudioRoot(
                     }
                 } else null,
                 onBack = { navigateTo(if (cutoutReturnRoute == AppRoutes.CUTOUT_STUDIO) AppRoutes.HOME else cutoutReturnRoute) },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.MEME_FORMATS -> MemeFormatStudioScreen(
                 mediaFileManager = container.mediaFileManager,
@@ -439,7 +514,7 @@ private fun MemeStudioRoot(
                 },
                 onShareFile = { path, mime -> container.mediaFileManager.shareExportedFile(path, mime) },
                 onBack = { navigateTo(AppRoutes.HOME) },
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
             AppRoutes.COLLAGE -> CollageScreen(
                 state = collageState,
@@ -464,8 +539,9 @@ private fun MemeStudioRoot(
                     navigateTo(AppRoutes.IMAGE_EDITOR)
                 },
                 cutoutsDir = container.mediaFileManager.cutoutsDir,
-                modifier = mod
+                modifier = Modifier.fillMaxSize()
             )
+        }
         }
     }
 

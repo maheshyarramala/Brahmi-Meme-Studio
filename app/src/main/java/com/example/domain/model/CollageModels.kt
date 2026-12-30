@@ -38,7 +38,15 @@ data class CollageCell(
     val freeX: Float = 0.5f,          // normalized 0..1 center in Freestyle Scrapbook mode
     val freeY: Float = 0.5f,          // normalized 0..1 center in Freestyle Scrapbook mode
     val freeScale: Float = 0.44f,     // width fraction of canvas in Freestyle Scrapbook mode
-    val freeRotationDeg: Float = 0f   // degrees -180..180 in Freestyle Scrapbook mode
+    val freeRotationDeg: Float = 0f,  // degrees -180..180 in Freestyle Scrapbook mode
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val borderWidthPx: Float = 0f,    // per-cell border width 0..24px
+    val borderColorHex: Long = 0xFFFFFFFFL,
+    val cropLeft: Float = 0f,         // normalized 0..1 freehand crop rect
+    val cropTop: Float = 0f,
+    val cropRight: Float = 1f,
+    val cropBottom: Float = 1f
 )
 
 /** Editable text caption overlay rendered on top of a collage grid. */

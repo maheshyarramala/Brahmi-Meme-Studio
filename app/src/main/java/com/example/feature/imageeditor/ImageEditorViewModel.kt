@@ -7,6 +7,7 @@ import com.example.core.common.CanvasPreset
 import com.example.core.common.CanvasPresets
 import com.example.core.common.UndoRedoStack
 import com.example.core.common.newId
+import com.example.core.rendering.CompositionGridMode
 import com.example.core.rendering.ImageRenderEngine
 import com.example.core.storage.AppPreferences
 import com.example.core.storage.MediaFileManager
@@ -28,6 +29,7 @@ import com.example.domain.model.ShapeKind
 import com.example.domain.model.ShapeLayer
 import com.example.domain.model.StickerLayer
 import com.example.domain.model.TemplateCategory
+import com.example.domain.model.TemplatePhotoSlot
 import com.example.domain.model.TextAlignMode
 import com.example.domain.model.TextLayer
 import com.example.domain.repository.ExportHistoryRepository
@@ -41,17 +43,57 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+data class ShapeStylePreset(
+    val fillColorHex: Long,
+    val strokeColorHex: Long,
+    val strokeWidthPx: Float,
+    val labelColorHex: Long,
+    val labelFontId: String,
+    val opacity: Float
+)
+
+enum class EyedropperTarget {
+    BRUSH,
+    TEXT_FILL,
+    TEXT_STROKE,
+    TEXT_BG,
+    TEXT_HIGHLIGHT,
+    TEXT_GRADIENT,
+    TEXT_3D,
+    TEXT_SHADOW,
+    TEXT_INNER_SHADOW,
+    SHAPE_FILL,
+    SHAPE_STROKE,
+    SHAPE_LABEL,
+    OVERLAY_SHADOW,
+    OVERLAY_OUTLINE,
+    OVERLAY_BORDER,
+    SCRIM,
+    BG_START,
+    BG_END,
+    HEADER_BAR,
+    FRAME_COLOR
+}
+
 data class ImageEditorUiState(
     val document: ImageProjectDocument = ImageProjectDocument(),
     val selectedLayerId: String? = null,
+    val selectedSlotId: String? = null,
     val activeTool: String = "TEXT", // PHOTO, TEXT, DRAW, SHAPE, ADJUST, CANVAS, LAYERS
     val activeBrushStyle: BrushStyle = BrushStyle.PEN,
     val activeBrushColorHex: Long = 0xFFFFD43BL,
     val activeBrushWidth: Float = 0.018f,
     val activeBrushOpacity: Float = 1f,
     val isEyedropperActive: Boolean = false,
+    val eyedropperTarget: EyedropperTarget = EyedropperTarget.BRUSH,
+    val recentColors: List<Long> = emptyList(),
     val isCropModeActive: Boolean = false,
+    val cropTargetLayerId: String? = null,
     val isComparingOriginal: Boolean = false,
+    val gridMode: CompositionGridMode = CompositionGridMode.OFF,
+    val snapEnabled: Boolean = true,
+    val copiedTextStyle: com.example.core.typography.TextStylePreset? = null,
+    val copiedShapeStyle: ShapeStylePreset? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val isSaved: Boolean = true,
@@ -62,6 +104,7 @@ data class ImageEditorUiState(
     val selectedTextLayer: TextLayer? get() = selectedLayer as? TextLayer
     val selectedShapeLayer: ShapeLayer? get() = selectedLayer as? ShapeLayer
     val selectedImageOverlayLayer: ImageOverlayLayer? get() = selectedLayer as? ImageOverlayLayer
+    val selectedSlot: TemplatePhotoSlot? get() = document.photoSlots.find { it.id == selectedSlotId }
 }
 
 class ImageEditorViewModel(
@@ -85,6 +128,7 @@ class ImageEditorViewModel(
         _uiState.value = ImageEditorUiState(
             document = doc,
             selectedLayerId = sel,
+            selectedSlotId = doc.photoSlots.firstOrNull()?.id,
             activeTool = if (doc.layers.any { it.id == sel && it is TextLayer }) "TEXT" else "CANVAS"
         )
     }
@@ -109,7 +153,8 @@ class ImageEditorViewModel(
         _uiState.value = _uiState.value.copy(
             activeTool = tool,
             isEyedropperActive = if (tool == "DRAW") _uiState.value.isEyedropperActive else false,
-            isCropModeActive = if (tool == "PHOTO") _uiState.value.isCropModeActive else false
+            isCropModeActive = if (tool == "PHOTO") _uiState.value.isCropModeActive else false,
+            cropTargetLayerId = if (tool == "PHOTO") _uiState.value.cropTargetLayerId else null
         )
     }
 
@@ -163,10 +208,18 @@ class ImageEditorViewModel(
         return hit?.id
     }
 
-    fun resetCrop() {
-        commitMutation {
-            it.copy(
-                baseAdjustments = it.baseAdjustments.copy(
+    fun resetCrop(restoredAspectRatio: Float? = null) {
+        commitMutation { doc ->
+            val (nextW, nextH) = if (restoredAspectRatio != null && restoredAspectRatio > 0.1f) {
+                computeCroppedCanvasSize(doc, restoredAspectRatio)
+            } else {
+                val preset = CanvasPresets.all.firstOrNull { it.id == doc.canvasPresetId }
+                if (preset != null) preset.widthPx to preset.heightPx else doc.canvasWidthPx to doc.canvasHeightPx
+            }
+            doc.copy(
+                canvasWidthPx = nextW,
+                canvasHeightPx = nextH,
+                baseAdjustments = doc.baseAdjustments.copy(
                     cropLeft = 0f,
                     cropTop = 0f,
                     cropRight = 1f,
@@ -178,24 +231,148 @@ class ImageEditorViewModel(
     }
 
     fun setCropModeActive(active: Boolean) {
-        _uiState.value = _uiState.value.copy(isCropModeActive = active)
+        val current = _uiState.value
+        val hasBasePhoto = !current.document.baseImagePath.isNullOrBlank() ||
+            !current.document.baseDrawableName.isNullOrBlank()
+        val smartTargetId = if (active && !hasBasePhoto) {
+            current.selectedImageOverlayLayer?.id
+        } else {
+            null
+        }
+        _uiState.value = current.copy(
+            isCropModeActive = active,
+            cropTargetLayerId = smartTargetId,
+            isComparingOriginal = if (active) false else current.isComparingOriginal
+        )
     }
 
-    fun setCropEdges(left: Float, top: Float, right: Float, bottom: Float) {
-        val safeL = left.coerceIn(0f, 0.8f)
-        val safeT = top.coerceIn(0f, 0.8f)
-        val safeR = right.coerceIn(safeL + 0.15f, 1f)
-        val safeB = bottom.coerceIn(safeT + 0.15f, 1f)
-        commitMutation(recordUndo = false) {
+    fun startOverlayCrop(layerId: String) {
+        _uiState.value = _uiState.value.copy(
+            selectedLayerId = layerId,
+            activeTool = "PHOTO",
+            isCropModeActive = true,
+            cropTargetLayerId = layerId,
+            isComparingOriginal = false
+        )
+    }
+
+    fun commitOverlayCrop(layerId: String, left: Float, top: Float, right: Float, bottom: Float, exitCropMode: Boolean = true) {
+        val safe = com.example.core.rendering.CropGeometry.clampRect(
+            com.example.core.rendering.NormalizedCropRect(left, top, right, bottom)
+        )
+        commitMutation(recordUndo = true) { doc ->
+            doc.copy(
+                layers = doc.layers.map { l ->
+                    if (l.id == layerId && l is ImageOverlayLayer) {
+                        val prevWidth = (l.cropRight - l.cropLeft).coerceAtLeast(0.05f)
+                        val scaledWidthFraction = (l.widthFraction * (safe.width / prevWidth)).coerceIn(0.08f, 1.4f)
+                        l.copy(
+                            widthFraction = scaledWidthFraction,
+                            cropLeft = safe.left,
+                            cropTop = safe.top,
+                            cropRight = safe.right,
+                            cropBottom = safe.bottom
+                        )
+                    } else l
+                }
+            )
+        }
+        if (exitCropMode) {
+            _uiState.value = _uiState.value.copy(
+                isCropModeActive = false,
+                cropTargetLayerId = null,
+                statusMessage = "Overlay cropped (${(safe.width * 100).toInt()}% × ${(safe.height * 100).toInt()}%)"
+            )
+        }
+    }
+
+    fun resetOverlayCrop(layerId: String) {
+        commitOverlayCrop(layerId, 0f, 0f, 1f, 1f, exitCropMode = false)
+    }
+
+    fun alignSelectedLayer(normX: Float? = null, normY: Float? = null) {
+        val selId = _uiState.value.selectedLayerId ?: return
+        commitMutation(recordUndo = true) { doc ->
+            doc.copy(
+                layers = doc.layers.map { l ->
+                    if (l.id == selId && !l.isLocked) {
+                        l.withTransform(x = normX ?: l.x, y = normY ?: l.y)
+                    } else l
+                }
+            )
+        }
+    }
+
+    fun setCropEdges(left: Float, top: Float, right: Float, bottom: Float, recordUndo: Boolean = false) {
+        val safe = com.example.core.rendering.CropGeometry.clampRect(
+            com.example.core.rendering.NormalizedCropRect(left, top, right, bottom)
+        )
+        commitMutation(recordUndo = recordUndo) {
             it.copy(
                 baseAdjustments = it.baseAdjustments.copy(
-                    cropLeft = safeL,
-                    cropTop = safeT,
-                    cropRight = safeR,
-                    cropBottom = safeB
+                    cropLeft = safe.left,
+                    cropTop = safe.top,
+                    cropRight = safe.right,
+                    cropBottom = safe.bottom
                 )
             )
         }
+    }
+
+    fun commitCropEdges(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        exitCropMode: Boolean = true,
+        targetAspectRatio: Float? = null
+    ) {
+        val safe = com.example.core.rendering.CropGeometry.clampRect(
+            com.example.core.rendering.NormalizedCropRect(left, top, right, bottom)
+        )
+        commitMutation(recordUndo = true) { doc ->
+            val (nextW, nextH) = if (targetAspectRatio != null && targetAspectRatio > 0.1f) {
+                computeCroppedCanvasSize(doc, targetAspectRatio)
+            } else {
+                doc.canvasWidthPx to doc.canvasHeightPx
+            }
+            doc.copy(
+                canvasWidthPx = nextW,
+                canvasHeightPx = nextH,
+                baseAdjustments = doc.baseAdjustments.copy(
+                    cropLeft = safe.left,
+                    cropTop = safe.top,
+                    cropRight = safe.right,
+                    cropBottom = safe.bottom
+                )
+            )
+        }
+        if (exitCropMode) {
+            val docNow = _uiState.value.document
+            _uiState.value = _uiState.value.copy(
+                isCropModeActive = false,
+                statusMessage = "Cropped to ${docNow.canvasWidthPx}×${docNow.canvasHeightPx}"
+            )
+        }
+    }
+
+    private fun computeCroppedCanvasSize(doc: ImageProjectDocument, contentAspectRatio: Float): Pair<Int, Int> {
+        val clampedContentRatio = contentAspectRatio.coerceIn(0.35f, 3.0f)
+        val headerFrac = doc.headerBarHeightFraction.coerceIn(0f, 0.34f)
+        val effCanvasAspect = (clampedContentRatio * (1f - headerFrac)).coerceIn(0.3f, 3.0f)
+        val longSide = maxOf(doc.canvasWidthPx, doc.canvasHeightPx).coerceIn(720, 2048)
+        val rawW: Int
+        val rawH: Int
+        if (effCanvasAspect >= 1f) {
+            rawW = longSide
+            rawH = kotlin.math.round(longSide / effCanvasAspect).toInt()
+        } else {
+            rawH = longSide
+            rawW = kotlin.math.round(longSide * effCanvasAspect).toInt()
+        }
+        val evenW = (rawW.coerceIn(256, 2048) and -2).coerceAtLeast(256)
+        val evenH = (rawH.coerceIn(256, 2048) and -2).coerceAtLeast(256)
+        return evenW to evenH
     }
 
     fun applyCropPreset(shape: CropMaskShape) {
@@ -275,7 +452,35 @@ class ImageEditorViewModel(
     }
 
     fun toggleSafeArea() {
-        commitMutation(recordUndo = false) { it.copy(showSafeArea = !it.showSafeArea) }
+        val order = com.example.domain.model.SafeAreaPreset.entries
+        val current = _uiState.value.document.safeAreaPreset
+        val nextIdx = (order.indexOf(current) + 1) % order.size
+        val next = order[nextIdx]
+        setSafeAreaPreset(next)
+    }
+
+    fun setSafeAreaPreset(preset: com.example.domain.model.SafeAreaPreset) {
+        commitMutation(recordUndo = false) {
+            it.copy(
+                safeAreaPreset = preset,
+                showSafeArea = preset != com.example.domain.model.SafeAreaPreset.NONE
+            )
+        }
+        _uiState.value = _uiState.value.copy(
+            statusMessage = if (preset == com.example.domain.model.SafeAreaPreset.NONE) "Safe-zone guide Off" else "Safe-zone guide: ${preset.label}"
+        )
+    }
+
+    fun setGridMode(mode: CompositionGridMode) {
+        _uiState.value = _uiState.value.copy(gridMode = mode)
+    }
+
+    fun toggleSnapEnabled() {
+        val next = !_uiState.value.snapEnabled
+        _uiState.value = _uiState.value.copy(
+            snapEnabled = next,
+            statusMessage = if (next) "Magnetic Snap ON" else "Magnetic Snap OFF"
+        )
     }
 
     fun setBackground(style: BackgroundStyle, startHex: Long, endHex: Long) {
@@ -285,6 +490,55 @@ class ImageEditorViewModel(
                 backgroundColorHex = startHex,
                 backgroundEndColorHex = endHex,
                 basePanelSplitColors = emptyList()
+            )
+        }
+    }
+
+    fun updateCanvasFrame(
+        frameWidthPx: Float? = null,
+        frameColorHex: Long? = null,
+        headerBarHeightFraction: Float? = null,
+        headerBarColorHex: Long? = null,
+        recordUndo: Boolean = false
+    ) {
+        commitMutation(recordUndo = recordUndo) { doc ->
+            doc.copy(
+                frameWidthPx = frameWidthPx?.coerceIn(0f, 64f) ?: doc.frameWidthPx,
+                frameColorHex = frameColorHex ?: doc.frameColorHex,
+                headerBarHeightFraction = headerBarHeightFraction?.coerceIn(0f, 0.34f) ?: doc.headerBarHeightFraction,
+                headerBarColorHex = headerBarColorHex ?: doc.headerBarColorHex
+            )
+        }
+    }
+
+    fun applyClassicCaptionBar(barColorHex: Long?, heightFraction: Float = 0.20f) {
+        if (barColorHex == null) {
+            updateCanvasFrame(headerBarHeightFraction = 0f, recordUndo = true)
+            return
+        }
+        val currentDoc = _uiState.value.document
+        val nextHeight = if (currentDoc.headerBarHeightFraction > 0.02f) currentDoc.headerBarHeightFraction else heightFraction
+        commitMutation(recordUndo = true) { doc ->
+            val updatedLayers = if (doc.layers.none { it is TextLayer }) {
+                val luminance = (0.299 * ((barColorHex shr 16) and 0xFF) +
+                    0.587 * ((barColorHex shr 8) and 0xFF) +
+                    0.114 * (barColorHex and 0xFF))
+                val autoTextColor = if (luminance > 150) 0xFF111520L else 0xFFFFFFFFL
+                doc.layers + TextLayer(
+                    name = "Top Caption",
+                    text = "WHEN THE CODE COMPILES",
+                    x = 0.5f,
+                    y = (nextHeight * 0.5f).coerceIn(0.06f, 0.18f),
+                    fontSizePx = 56f,
+                    textColorHex = autoTextColor,
+                    strokeWidthPx = 0f,
+                    shadowEnabled = false
+                )
+            } else doc.layers
+            doc.copy(
+                headerBarHeightFraction = nextHeight,
+                headerBarColorHex = barColorHex,
+                layers = updatedLayers
             )
         }
     }
@@ -310,6 +564,93 @@ class ImageEditorViewModel(
         commitMutation {
             it.copy(baseImagePath = path, baseDrawableName = null, basePanelSplitColors = emptyList())
         }
+    }
+
+    fun selectPhotoSlot(slotId: String?) {
+        _uiState.value = _uiState.value.copy(selectedSlotId = slotId)
+    }
+
+    fun photoSlotAt(normX: Float, normY: Float): TemplatePhotoSlot? {
+        return _uiState.value.document.photoSlots.asReversed().firstOrNull { slot ->
+            normX in slot.left..slot.right && normY in slot.top..slot.bottom
+        }
+    }
+
+    fun fillPhotoSlotFromUri(slotId: String, uri: Uri) {
+        viewModelScope.launch {
+            runCatching {
+                val (file, _) = mediaFileManager.copyUriToPrivateStorage(uri, defaultExtension = "jpg")
+                setPhotoSlotImagePath(slotId, file.absolutePath)
+            }.onFailure {
+                _uiState.value = _uiState.value.copy(statusMessage = "Failed to load photo into slot")
+            }
+        }
+    }
+
+    fun setPhotoSlotImagePath(slotId: String, path: String) {
+        commitMutation { doc ->
+            doc.copy(
+                photoSlots = doc.photoSlots.map { slot ->
+                    if (slot.id == slotId) slot.copy(imagePath = path, zoom = 1f, panX = 0f, panY = 0f) else slot
+                }
+            )
+        }
+        val label = _uiState.value.document.photoSlots.find { it.id == slotId }?.label ?: "slot"
+        _uiState.value = _uiState.value.copy(
+            selectedSlotId = slotId,
+            activeTool = "PHOTO",
+            statusMessage = "Added photo to $label"
+        )
+    }
+
+    fun clearPhotoSlot(slotId: String) {
+        commitMutation { doc ->
+            doc.copy(
+                photoSlots = doc.photoSlots.map { slot ->
+                    if (slot.id == slotId) slot.copy(imagePath = null, zoom = 1f, panX = 0f, panY = 0f) else slot
+                }
+            )
+        }
+    }
+
+    fun updatePhotoSlotTransform(
+        slotId: String,
+        zoom: Float? = null,
+        panX: Float? = null,
+        panY: Float? = null,
+        recordUndo: Boolean = false
+    ) {
+        commitMutation(recordUndo = recordUndo) { doc ->
+            doc.copy(
+                photoSlots = doc.photoSlots.map { slot ->
+                    if (slot.id == slotId) {
+                        slot.copy(
+                            zoom = (zoom ?: slot.zoom).coerceIn(1f, 4f),
+                            panX = (panX ?: slot.panX).coerceIn(-1f, 1f),
+                            panY = (panY ?: slot.panY).coerceIn(-1f, 1f)
+                        )
+                    } else slot
+                }
+            )
+        }
+    }
+
+    fun swapPhotoSlots(idA: String, idB: String) {
+        if (idA == idB) return
+        commitMutation { doc ->
+            val slotA = doc.photoSlots.find { it.id == idA } ?: return@commitMutation doc
+            val slotB = doc.photoSlots.find { it.id == idB } ?: return@commitMutation doc
+            doc.copy(
+                photoSlots = doc.photoSlots.map { slot ->
+                    when (slot.id) {
+                        idA -> slot.copy(imagePath = slotB.imagePath, zoom = slotB.zoom, panX = slotB.panX, panY = slotB.panY)
+                        idB -> slot.copy(imagePath = slotA.imagePath, zoom = slotA.zoom, panX = slotA.panX, panY = slotA.panY)
+                        else -> slot
+                    }
+                }
+            )
+        }
+        _uiState.value = _uiState.value.copy(selectedSlotId = idB, statusMessage = "Swapped slot photos")
     }
 
     fun importOverlayPhotoFromUri(uri: Uri) {
@@ -383,6 +724,61 @@ class ImageEditorViewModel(
         _uiState.value = _uiState.value.copy(selectedLayerId = layer.id, activeTool = "SHAPE")
     }
 
+    fun addBubblePreset(preset: com.example.data.local.BubblePreset) {
+        // Stagger repeated stamps slightly so stacked taps stay easy to grab
+        val existingCount = _uiState.value.document.layers.count { it is ShapeLayer }
+        val offset = ((existingCount % 4) - 1.5f) * 0.03f
+        val layer = preset.toShapeLayer(
+            x = (0.5f + offset).coerceIn(0.25f, 0.75f),
+            y = (0.42f + offset).coerceIn(0.20f, 0.78f)
+        )
+        commitMutation { it.copy(layers = it.layers + layer) }
+        _uiState.value = _uiState.value.copy(
+            selectedLayerId = layer.id,
+            activeTool = "SHAPE",
+            statusMessage = "Added ${preset.title}"
+        )
+    }
+
+    fun applyBubblePresetToSelected(preset: com.example.data.local.BubblePreset) {
+        if (_uiState.value.selectedShapeLayer == null) {
+            addBubblePreset(preset)
+            return
+        }
+        updateSelectedShape(recordUndo = true) { current ->
+            current.copy(
+                name = preset.title,
+                kind = preset.kind,
+                fillColorHex = preset.fillColorHex,
+                strokeColorHex = preset.strokeColorHex,
+                strokeWidthPx = preset.strokeWidthPx,
+                labelColorHex = preset.labelColorHex,
+                labelFontId = preset.labelFontId,
+                tailDir = preset.tailDir,
+                widthFraction = preset.widthFraction,
+                heightFraction = preset.heightFraction,
+                labelText = current.labelText.ifBlank { preset.labelText }
+            )
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Applied ${preset.title} style")
+    }
+
+    fun addQuickReactionStamp(stickerId: String, name: String) {
+        val existingCount = _uiState.value.document.layers.count { it is StickerLayer }
+        val offset = ((existingCount % 4) - 1.5f) * 0.035f
+        val layer = StickerLayer(
+            name = name,
+            stickerId = stickerId,
+            x = (0.5f + offset).coerceIn(0.22f, 0.78f),
+            y = (0.5f + offset).coerceIn(0.22f, 0.78f)
+        )
+        commitMutation { it.copy(layers = it.layers + layer) }
+        _uiState.value = _uiState.value.copy(
+            selectedLayerId = layer.id,
+            statusMessage = "Added $name stamp"
+        )
+    }
+
     fun addDialoguePreset(preset: DialoguePreset) {
         val layer = TextLayer(
             name = preset.text.take(16),
@@ -423,27 +819,149 @@ class ImageEditorViewModel(
         _uiState.value = _uiState.value.copy(selectedLayerId = layer.id, statusMessage = "Stamped $formatted")
     }
 
+    fun stampWatermarkBadge(config: com.example.core.watermark.WatermarkBadgeConfig) {
+        viewModelScope.launch {
+            runCatching {
+                val outFile = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    val file = java.io.File(mediaFileManager.watermarksDir, "badge_${System.currentTimeMillis()}.png")
+                    com.example.core.watermark.WatermarkBadgeRenderer.renderToPngFile(config, file, targetHeightPx = 128)
+                }
+                val layer = ImageOverlayLayer(
+                    name = "Badge ${config.formattedHandle}".take(24),
+                    imageUriOrPath = outFile.absolutePath,
+                    x = config.anchor.x,
+                    y = config.anchor.y,
+                    scale = 1f,
+                    rotationDeg = config.tiltDeg,
+                    opacity = config.opacity,
+                    widthFraction = config.layerWidthFraction,
+                    cornerRadiusPx = 0f
+                )
+                commitMutation { it.copy(layers = it.layers + layer) }
+                _uiState.value = _uiState.value.copy(
+                    selectedLayerId = layer.id,
+                    activeTool = "PHOTO",
+                    statusMessage = "Stamped badge ${config.formattedHandle}"
+                )
+            }.onFailure {
+                _uiState.value = _uiState.value.copy(statusMessage = "Failed to render watermark badge")
+            }
+        }
+    }
+
     fun setBrushStyle(style: BrushStyle) {
         _uiState.value = _uiState.value.copy(activeBrushStyle = style, isEyedropperActive = false)
     }
 
     fun setBrushColor(colorHex: Long) {
+        recordRecentColor(colorHex)
         _uiState.value = _uiState.value.copy(activeBrushColorHex = colorHex, isEyedropperActive = false)
     }
 
-    fun setEyedropperActive(active: Boolean) {
+    fun recordRecentColor(colorHex: Long) {
+        val opaque = (0xFFL shl 24) or (colorHex and 0x00FFFFFFL)
+        val rgb = opaque and 0x00FFFFFFL
+        val updated = listOf(opaque) + _uiState.value.recentColors.filterNot { (it and 0x00FFFFFFL) == rgb }
+        _uiState.value = _uiState.value.copy(recentColors = updated.take(8))
+    }
+
+    fun clearRecentColors() {
+        if (_uiState.value.recentColors.isEmpty()) return
+        _uiState.value = _uiState.value.copy(recentColors = emptyList(), statusMessage = "Recent colors cleared")
+    }
+
+    fun setEyedropperActive(active: Boolean, target: EyedropperTarget = EyedropperTarget.BRUSH) {
         _uiState.value = _uiState.value.copy(
             isEyedropperActive = active,
+            eyedropperTarget = if (active) target else _uiState.value.eyedropperTarget,
             statusMessage = if (active) "Tap anywhere on canvas to pick color" else null
         )
     }
 
     fun pickBrushColorFromEyedropper(colorHex: Long) {
         val opaque = (0xFFL shl 24) or (colorHex and 0x00FFFFFFL)
+        val target = _uiState.value.eyedropperTarget
+        val rgb = opaque and 0x00FFFFFFL
+        val updatedRecents = (listOf(opaque) + _uiState.value.recentColors.filterNot { (it and 0x00FFFFFFL) == rgb }).take(8)
+        when (target) {
+            EyedropperTarget.BRUSH -> {
+                _uiState.value = _uiState.value.copy(activeBrushColorHex = opaque)
+            }
+            EyedropperTarget.TEXT_FILL -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(textColorHex = opaque) }
+            }
+            EyedropperTarget.TEXT_STROKE -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(strokeColorHex = opaque) }
+            }
+            EyedropperTarget.TEXT_BG -> {
+                beginGestureUndo()
+                val semiBg = (0xCCL shl 24) or rgb
+                updateSelectedText { it.copy(backgroundColorHex = semiBg) }
+            }
+            EyedropperTarget.TEXT_HIGHLIGHT -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(highlightColorHex = opaque) }
+            }
+            EyedropperTarget.TEXT_GRADIENT -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(gradientEndColorHex = opaque) }
+            }
+            EyedropperTarget.TEXT_3D -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(depth3dColorHex = opaque) }
+            }
+            EyedropperTarget.TEXT_SHADOW -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(shadowColorHex = (0xDDL shl 24) or rgb) }
+            }
+            EyedropperTarget.TEXT_INNER_SHADOW -> {
+                beginGestureUndo()
+                updateSelectedText { it.copy(innerShadowColorHex = (0xDDL shl 24) or rgb) }
+            }
+            EyedropperTarget.SHAPE_FILL -> {
+                updateSelectedShape(recordUndo = true) { it.copy(fillColorHex = opaque) }
+            }
+            EyedropperTarget.SHAPE_STROKE -> {
+                updateSelectedShape(recordUndo = true) { it.copy(strokeColorHex = opaque) }
+            }
+            EyedropperTarget.SHAPE_LABEL -> {
+                updateSelectedShape(recordUndo = true) { it.copy(labelColorHex = opaque) }
+            }
+            EyedropperTarget.OVERLAY_SHADOW -> {
+                updateSelectedImageOverlay(recordUndo = true) { it.copy(shadowColorHex = (0xAAL shl 24) or rgb) }
+            }
+            EyedropperTarget.OVERLAY_OUTLINE -> {
+                updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineColorHex = opaque) }
+            }
+            EyedropperTarget.OVERLAY_BORDER -> {
+                updateSelectedImageOverlay(recordUndo = true) { it.copy(borderColorHex = opaque) }
+            }
+            EyedropperTarget.SCRIM -> {
+                beginGestureUndo()
+                updateAdjustments { it.copy(scrimColorHex = opaque) }
+            }
+            EyedropperTarget.BG_START -> {
+                val doc = _uiState.value.document
+                setBackground(doc.backgroundStyle, opaque, doc.backgroundEndColorHex)
+            }
+            EyedropperTarget.BG_END -> {
+                val doc = _uiState.value.document
+                setBackground(doc.backgroundStyle, doc.backgroundColorHex, opaque)
+            }
+            EyedropperTarget.HEADER_BAR -> {
+                updateCanvasFrame(headerBarColorHex = opaque, recordUndo = true)
+            }
+            EyedropperTarget.FRAME_COLOR -> {
+                updateCanvasFrame(frameColorHex = opaque, recordUndo = true)
+            }
+        }
         _uiState.value = _uiState.value.copy(
-            activeBrushColorHex = opaque,
+            recentColors = updatedRecents,
             isEyedropperActive = false,
-            statusMessage = String.format("Picked #%06X", opaque and 0x00FFFFFFL)
+            eyedropperTarget = EyedropperTarget.BRUSH,
+            statusMessage = String.format("Picked #%06X", rgb)
         )
     }
 
@@ -551,6 +1069,23 @@ class ImageEditorViewModel(
         }
     }
 
+    fun alignSelectedLayerToCanvas(targetX: Float? = null, targetY: Float? = null) {
+        val sel = _uiState.value.selectedLayer ?: return
+        if (sel.isLocked) return
+        commitMutation(recordUndo = true) { doc ->
+            doc.copy(
+                layers = doc.layers.map { l ->
+                    if (l.id == sel.id) {
+                        l.withTransform(
+                            x = targetX ?: l.x,
+                            y = targetY ?: l.y
+                        )
+                    } else l
+                }
+            )
+        }
+    }
+
     fun applyFontToSelectedText(fontId: String) {
         updateSelectedText { it.copy(fontId = fontId) }
         viewModelScope.launch { preferences.recordRecentFont(fontId) }
@@ -648,6 +1183,159 @@ class ImageEditorViewModel(
             list.add(target, item)
             doc.copy(layers = list)
         }
+    }
+
+    fun bringLayerToFront(layerId: String) {
+        commitMutation { doc ->
+            val target = doc.layers.find { it.id == layerId } ?: return@commitMutation doc
+            if (doc.layers.lastOrNull()?.id == layerId) return@commitMutation doc
+            doc.copy(layers = doc.layers.filterNot { it.id == layerId } + target)
+        }
+    }
+
+    fun sendLayerToBack(layerId: String) {
+        commitMutation { doc ->
+            val target = doc.layers.find { it.id == layerId } ?: return@commitMutation doc
+            if (doc.layers.firstOrNull()?.id == layerId) return@commitMutation doc
+            doc.copy(layers = listOf(target) + doc.layers.filterNot { it.id == layerId })
+        }
+    }
+
+    fun showAllLayers() {
+        if (_uiState.value.document.layers.all { it.isVisible }) return
+        commitMutation { doc ->
+            doc.copy(layers = doc.layers.map { if (it.isVisible) it else it.withVisibility(true) })
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "All layers visible")
+    }
+
+    fun lockAllLayers(locked: Boolean) {
+        if (_uiState.value.document.layers.all { it.isLocked == locked }) return
+        commitMutation { doc ->
+            doc.copy(layers = doc.layers.map { if (it.isLocked == locked) it else it.withLock(locked) })
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = if (locked) "All layers locked" else "All layers unlocked")
+    }
+
+    fun deleteHiddenLayers() {
+        val hiddenCount = _uiState.value.document.layers.count { !it.isVisible }
+        if (hiddenCount == 0) return
+        commitMutation { doc ->
+            doc.copy(layers = doc.layers.filter { it.isVisible })
+        }
+        val selId = _uiState.value.selectedLayerId
+        if (selId != null && _uiState.value.document.layers.none { it.id == selId }) {
+            _uiState.value = _uiState.value.copy(selectedLayerId = _uiState.value.document.layers.lastOrNull()?.id)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Removed $hiddenCount hidden layer(s)")
+    }
+
+    fun renameLayer(layerId: String, newName: String) {
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty()) return
+        commitMutation(recordUndo = true) { doc ->
+            doc.copy(layers = doc.layers.map { if (it.id == layerId) it.withName(cleaned) else it })
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Renamed layer to \"$cleaned\"")
+    }
+
+    fun flattenVisibleLayers(customFonts: List<AppFont> = emptyList()) {
+        val doc = _uiState.value.document
+        val visibleLayers = doc.layers.filter { it.isVisible }
+        if (visibleLayers.size < 2) {
+            _uiState.value = _uiState.value.copy(statusMessage = "Need at least 2 visible layers to merge")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val maxW = doc.canvasWidthPx.coerceIn(256, 1440)
+                val maxH = doc.canvasHeightPx.coerceIn(256, 1440)
+                val mergedBmp = renderEngine.renderVisibleLayersToBitmap(doc, maxW, maxH, customFonts)
+                val outFile = java.io.File(mediaFileManager.importsDir, "merged_layer_${System.currentTimeMillis()}.png")
+                java.io.FileOutputStream(outFile).use { stream ->
+                    mergedBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+                }
+                mergedBmp.recycle()
+                val mergedLayer = ImageOverlayLayer(
+                    name = "Merged (${visibleLayers.size})",
+                    imageUriOrPath = outFile.absolutePath,
+                    x = 0.5f,
+                    y = 0.5f,
+                    scale = 1f,
+                    rotationDeg = 0f,
+                    opacity = 1f,
+                    widthFraction = 1f,
+                    cornerRadiusPx = 0f
+                )
+                commitMutation(recordUndo = true) { cur ->
+                    val hidden = cur.layers.filterNot { it.isVisible }
+                    cur.copy(layers = hidden + mergedLayer)
+                }
+                _uiState.value = _uiState.value.copy(
+                    selectedLayerId = mergedLayer.id,
+                    statusMessage = "Merged ${visibleLayers.size} visible layers (Undo available)"
+                )
+            }.onFailure {
+                _uiState.value = _uiState.value.copy(statusMessage = "Could not flatten layers")
+            }
+        }
+    }
+
+    fun copySelectedTextStyle() {
+        val layer = _uiState.value.selectedTextLayer ?: return
+        val preset = com.example.core.typography.TextStylePreset.fromLayer("Copied", layer)
+        _uiState.value = _uiState.value.copy(
+            copiedTextStyle = preset,
+            statusMessage = "Copied style from \"${layer.name.take(14)}\""
+        )
+    }
+
+    fun pasteTextStyleToSelected() {
+        val preset = _uiState.value.copiedTextStyle ?: return
+        val target = _uiState.value.selectedTextLayer ?: return
+        commitMutation { doc ->
+            doc.copy(layers = doc.layers.map { if (it.id == target.id) preset.applyTo(target) else it })
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Pasted style to \"${target.name.take(14)}\"")
+    }
+
+    fun copySelectedShapeStyle() {
+        val layer = _uiState.value.selectedShapeLayer ?: return
+        val preset = ShapeStylePreset(
+            fillColorHex = layer.fillColorHex,
+            strokeColorHex = layer.strokeColorHex,
+            strokeWidthPx = layer.strokeWidthPx,
+            labelColorHex = layer.labelColorHex,
+            labelFontId = layer.labelFontId,
+            opacity = layer.opacity
+        )
+        _uiState.value = _uiState.value.copy(
+            copiedShapeStyle = preset,
+            statusMessage = "Copied shape style from \"${layer.name.take(14)}\""
+        )
+    }
+
+    fun pasteShapeStyleToSelected() {
+        val preset = _uiState.value.copiedShapeStyle ?: return
+        val target = _uiState.value.selectedShapeLayer ?: return
+        if (target.isLocked) return
+        commitMutation { doc ->
+            doc.copy(
+                layers = doc.layers.map {
+                    if (it.id == target.id) {
+                        target.copy(
+                            fillColorHex = preset.fillColorHex,
+                            strokeColorHex = preset.strokeColorHex,
+                            strokeWidthPx = preset.strokeWidthPx,
+                            labelColorHex = preset.labelColorHex,
+                            labelFontId = preset.labelFontId,
+                            opacity = preset.opacity
+                        )
+                    } else it
+                }
+            )
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Pasted shape style to \"${target.name.take(14)}\"")
     }
 
     fun setLayerAlignment(align: TextAlignMode) {

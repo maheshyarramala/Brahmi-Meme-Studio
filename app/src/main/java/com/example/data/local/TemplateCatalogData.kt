@@ -131,7 +131,7 @@ object TemplateCatalogData {
         TemplateSpec("tpl_sm_5", "LinkedIn Satire Card", TemplateCategory.SOCIAL_MEDIA, "WHAT EATING SAMOSA", "TAUGHT ME ABOUT B2B", listOf("linkedin", "satire"), presetId = "fb_post", primaryBg = 0xFF0A2540, secondaryBg = 0xFF1D4ED8, accent = 0xFF00D2FF, stickerId = "rx_based")
     )
 
-    val builtInTemplates: List<MemeTemplate> = specs.map { spec ->
+    val builtInTemplates: List<MemeTemplate> = CreatorStyleTemplates.templates + specs.map { spec ->
         MemeTemplate(
             id = spec.id,
             title = spec.title,
