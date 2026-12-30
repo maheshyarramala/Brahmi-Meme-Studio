@@ -89,6 +89,9 @@ data class ImageEditorUiState(
     val recentColors: List<Long> = emptyList(),
     val isCropModeActive: Boolean = false,
     val cropTargetLayerId: String? = null,
+    val isOverlayEraseMode: Boolean = false,
+    val overlayEraseIsRestore: Boolean = false,
+    val overlayEraseWidth: Float = 0.08f,
     val isComparingOriginal: Boolean = false,
     val gridMode: CompositionGridMode = CompositionGridMode.OFF,
     val snapEnabled: Boolean = true,
@@ -378,30 +381,24 @@ class ImageEditorViewModel(
     fun applyCropPreset(shape: CropMaskShape) {
         commitMutation { doc ->
             val adj = doc.baseAdjustments
-            val (l, t, r, b) = when (shape) {
-                CropMaskShape.NONE, CropMaskShape.CIRCLE, CropMaskShape.ROUNDED -> floatArrayOf(0f, 0f, 1f, 1f)
-                CropMaskShape.SQUARE -> floatArrayOf(0.08f, 0.08f, 0.92f, 0.92f)
-                CropMaskShape.PORTRAIT_4_5 -> floatArrayOf(0.14f, 0.04f, 0.86f, 0.96f)
-                CropMaskShape.LANDSCAPE_16_9 -> floatArrayOf(0.04f, 0.22f, 0.96f, 0.78f)
+            when (shape) {
+                CropMaskShape.NONE, CropMaskShape.CIRCLE, CropMaskShape.ROUNDED -> {
+                    doc.copy(baseAdjustments = adj.copy(cropMaskShape = shape))
+                }
+                CropMaskShape.SQUARE, CropMaskShape.PORTRAIT_4_5, CropMaskShape.LANDSCAPE_16_9 -> {
+                    val nextPreset = when (shape) {
+                        CropMaskShape.SQUARE -> CanvasPresets.INSTAGRAM_SQUARE
+                        CropMaskShape.PORTRAIT_4_5 -> CanvasPresets.INSTAGRAM_PORTRAIT
+                        else -> CanvasPresets.YOUTUBE_THUMBNAIL
+                    }
+                    doc.copy(
+                        canvasPresetId = nextPreset.id,
+                        canvasWidthPx = nextPreset.widthPx,
+                        canvasHeightPx = nextPreset.heightPx,
+                        baseAdjustments = adj.copy(cropMaskShape = shape)
+                    )
+                }
             }
-            val nextPreset = when (shape) {
-                CropMaskShape.SQUARE -> CanvasPresets.INSTAGRAM_SQUARE
-                CropMaskShape.PORTRAIT_4_5 -> CanvasPresets.INSTAGRAM_PORTRAIT
-                CropMaskShape.LANDSCAPE_16_9 -> CanvasPresets.YOUTUBE_THUMBNAIL
-                else -> null
-            }
-            doc.copy(
-                canvasPresetId = nextPreset?.id ?: doc.canvasPresetId,
-                canvasWidthPx = nextPreset?.widthPx ?: doc.canvasWidthPx,
-                canvasHeightPx = nextPreset?.heightPx ?: doc.canvasHeightPx,
-                baseAdjustments = adj.copy(
-                    cropLeft = l,
-                    cropTop = t,
-                    cropRight = r,
-                    cropBottom = b,
-                    cropMaskShape = shape
-                )
-            )
         }
     }
 
@@ -492,6 +489,42 @@ class ImageEditorViewModel(
                 basePanelSplitColors = emptyList()
             )
         }
+    }
+
+    fun clearBasePhotoToColor(
+        style: BackgroundStyle = BackgroundStyle.SOLID,
+        startHex: Long? = null,
+        endHex: Long? = null
+    ) {
+        commitMutation { doc ->
+            doc.copy(
+                baseImagePath = null,
+                baseDrawableName = null,
+                basePanelSplitColors = emptyList(),
+                backgroundStyle = style,
+                backgroundColorHex = startHex ?: doc.backgroundColorHex,
+                backgroundEndColorHex = endHex ?: doc.backgroundEndColorHex,
+                baseAdjustments = doc.baseAdjustments.copy(
+                    cropLeft = 0f,
+                    cropTop = 0f,
+                    cropRight = 1f,
+                    cropBottom = 1f,
+                    rotationQuarterTurns = 0,
+                    flipHorizontal = false,
+                    flipVertical = false,
+                    cropMaskShape = CropMaskShape.NONE
+                )
+            )
+        }
+        _uiState.value = _uiState.value.copy(
+            isCropModeActive = false,
+            cropTargetLayerId = null,
+            statusMessage = when (style) {
+                BackgroundStyle.CHECKERBOARD -> "Empty transparent background"
+                BackgroundStyle.SOLID -> "Empty solid color background"
+                else -> "Empty gradient background"
+            }
+        )
     }
 
     fun updateCanvasFrame(
@@ -698,6 +731,121 @@ class ImageEditorViewModel(
 
     fun flipBaseVertical() {
         commitMutation { it.copy(baseAdjustments = it.baseAdjustments.copy(flipVertical = !it.baseAdjustments.flipVertical)) }
+    }
+
+    fun autoEnhanceBasePhoto() {
+        val doc = _uiState.value.document
+        val hasBase = !doc.baseImagePath.isNullOrBlank() || !doc.baseDrawableName.isNullOrBlank()
+        if (!hasBase) {
+            _uiState.value = _uiState.value.copy(statusMessage = "Add a base photo first to Auto Enhance")
+            return
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            val sample = renderEngine.renderUncroppedBaseForCrop(doc.copy(baseAdjustments = com.example.domain.model.ImageAdjustments()), maxDimensionPx = 256)
+            if (sample == null) {
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    _uiState.value = _uiState.value.copy(statusMessage = "Could not analyze photo")
+                }
+                return@launch
+            }
+            val enhanced = com.example.core.rendering.AutoEnhanceEngine.analyze(sample, doc.baseAdjustments)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                commitMutation { it.copy(baseAdjustments = enhanced) }
+                _uiState.value = _uiState.value.copy(statusMessage = "Auto-enhanced lighting & color")
+            }
+        }
+    }
+
+    fun applyLookPreset(preset: com.example.core.rendering.LookPreset) {
+        commitMutation { it.copy(baseAdjustments = preset.applyTo(it.baseAdjustments)) }
+        _uiState.value = _uiState.value.copy(statusMessage = "Applied look \"${preset.name}\"")
+    }
+
+    fun updatePanelStyle(gapPx: Float? = null, cornerRadiusPx: Float? = null) {
+        commitMutation(recordUndo = false) {
+            it.copy(
+                panelGapPx = (gapPx ?: it.panelGapPx).coerceIn(0f, 48f),
+                panelCornerRadiusPx = (cornerRadiusPx ?: it.panelCornerRadiusPx).coerceIn(0f, 64f)
+            )
+        }
+    }
+
+    fun centerSelectedLayerBoth() {
+        val id = _uiState.value.selectedLayerId ?: return
+        commitMutation { doc ->
+            doc.copy(layers = doc.layers.map { if (it.id == id) it.withTransform(x = 0.5f, y = 0.5f) else it })
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Centered layer")
+    }
+
+    fun fitSelectedOverlayWidth() {
+        val overlay = _uiState.value.selectedImageOverlayLayer ?: return
+        updateSelectedImageOverlay(recordUndo = true) {
+            it.copy(x = 0.5f, widthFraction = 0.94f, scale = 1f, rotationDeg = 0f)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Fitted ${overlay.name} to width")
+    }
+
+    fun resetSelectedOverlayTransform() {
+        val overlay = _uiState.value.selectedImageOverlayLayer ?: return
+        updateSelectedImageOverlay(recordUndo = true) {
+            it.copy(x = 0.5f, y = 0.5f, scale = 1f, rotationDeg = 0f, skewX = 0f, skewY = 0f)
+        }
+        _uiState.value = _uiState.value.copy(statusMessage = "Reset ${overlay.name} position")
+    }
+
+    fun setOverlayEraseMode(active: Boolean) {
+        val hasOverlay = _uiState.value.selectedImageOverlayLayer != null
+        _uiState.value = _uiState.value.copy(
+            isOverlayEraseMode = active && hasOverlay,
+            isEyedropperActive = if (active) false else _uiState.value.isEyedropperActive,
+            isCropModeActive = if (active) false else _uiState.value.isCropModeActive,
+            statusMessage = if (active && hasOverlay) "Paint over overlay edges to erase" else null
+        )
+    }
+
+    fun setOverlayEraseIsRestore(restore: Boolean) {
+        _uiState.value = _uiState.value.copy(overlayEraseIsRestore = restore)
+    }
+
+    fun setOverlayEraseWidth(widthFraction: Float) {
+        _uiState.value = _uiState.value.copy(overlayEraseWidth = widthFraction.coerceIn(0.02f, 0.25f))
+    }
+
+    fun appendOverlayEraseStroke(layerId: String, stroke: DrawingStroke) {
+        commitMutation { doc ->
+            doc.copy(
+                layers = doc.layers.map { l ->
+                    if (l is ImageOverlayLayer && l.id == layerId) {
+                        l.copy(eraseStrokes = l.eraseStrokes + stroke)
+                    } else l
+                }
+            )
+        }
+    }
+
+    fun undoOverlayEraseStroke(layerId: String) {
+        commitMutation { doc ->
+            doc.copy(
+                layers = doc.layers.map { l ->
+                    if (l is ImageOverlayLayer && l.id == layerId && l.eraseStrokes.isNotEmpty()) {
+                        l.copy(eraseStrokes = l.eraseStrokes.dropLast(1))
+                    } else l
+                }
+            )
+        }
+    }
+
+    fun clearOverlayEraseStrokes(layerId: String) {
+        commitMutation { doc ->
+            doc.copy(
+                layers = doc.layers.map { l ->
+                    if (l is ImageOverlayLayer && l.id == layerId) {
+                        l.copy(eraseStrokes = emptyList())
+                    } else l
+                }
+            )
+        }
     }
 
     fun addTextLayer(text: String = "NEW TEXT", fontId: String = "anton", y: Float = 0.5f) {
@@ -1016,14 +1164,36 @@ class ImageEditorViewModel(
     fun updateSelectedText(transform: (TextLayer) -> TextLayer) {
         val selId = _uiState.value.selectedLayerId ?: return
         commitMutation(recordUndo = false) { doc ->
-            doc.copy(layers = doc.layers.map { l -> if (l.id == selId && l is TextLayer) transform(l) else l })
+            doc.copy(layers = doc.layers.map { l -> if (l.id == selId && l is TextLayer && !l.isLocked) transform(l) else l })
         }
     }
 
     fun updateSelectedImageOverlay(recordUndo: Boolean = false, transform: (ImageOverlayLayer) -> ImageOverlayLayer) {
         val selId = _uiState.value.selectedLayerId ?: return
         commitMutation(recordUndo = recordUndo) { doc ->
-            doc.copy(layers = doc.layers.map { l -> if (l.id == selId && l is ImageOverlayLayer) transform(l) else l })
+            doc.copy(layers = doc.layers.map { l -> if (l.id == selId && l is ImageOverlayLayer && !l.isLocked) transform(l) else l })
+        }
+    }
+
+    fun updateTextMaxWidthLive(layerId: String, maxWidthFraction: Float) {
+        val clamped = maxWidthFraction.coerceIn(0.18f, 0.98f)
+        commitMutation(recordUndo = false) { doc ->
+            doc.copy(layers = doc.layers.map { l -> if (l.id == layerId && l is TextLayer && !l.isLocked) l.copy(maxWidthFraction = clamped) else l })
+        }
+    }
+
+    fun updateOverlayWidthLive(layerId: String, widthFraction: Float) {
+        val clamped = widthFraction.coerceIn(0.10f, 1.45f)
+        commitMutation(recordUndo = false) { doc ->
+            doc.copy(layers = doc.layers.map { l -> if (l.id == layerId && l is ImageOverlayLayer && !l.isLocked) l.copy(widthFraction = clamped) else l })
+        }
+    }
+
+    fun updateShapeSizeLive(layerId: String, widthFraction: Float, heightFraction: Float) {
+        val clampedW = widthFraction.coerceIn(0.10f, 0.98f)
+        val clampedH = heightFraction.coerceIn(0.06f, 0.92f)
+        commitMutation(recordUndo = false) { doc ->
+            doc.copy(layers = doc.layers.map { l -> if (l.id == layerId && l is ShapeLayer && !l.isLocked) l.copy(widthFraction = clampedW, heightFraction = clampedH) else l })
         }
     }
 
@@ -1127,10 +1297,11 @@ class ImageEditorViewModel(
         dxFraction: Float,
         dyFraction: Float,
         scaleFactor: Float,
-        rotationDelta: Float
+        rotationDelta: Float,
+        recordUndo: Boolean = true
     ) {
         if (dxFraction == 0f && dyFraction == 0f && scaleFactor == 1f && rotationDelta == 0f) return
-        commitMutation(recordUndo = true) { doc ->
+        commitMutation(recordUndo = recordUndo) { doc ->
             doc.copy(
                 layers = doc.layers.map { l ->
                     if (l.id == layerId && !l.isLocked) {
@@ -1345,11 +1516,18 @@ class ImageEditorViewModel(
     fun saveProjectNow(customFonts: List<AppFont> = emptyList()) {
         val doc = _uiState.value.document
         viewModelScope.launch(Dispatchers.IO) {
-            val thumb = renderEngine.renderDocumentToBitmap(doc, 360, 360, customFonts, null, false)
-            val thumbPath = mediaFileManager.saveThumbnail(doc.projectId, thumb)
-            thumb.recycle()
-            projectRepository.saveImageProject(doc, thumbPath, isAutosave = false)
-            _uiState.value = _uiState.value.copy(isSaved = true, statusMessage = "Project saved locally")
+            val saved = runCatching {
+                val thumb = renderEngine.renderDocumentToBitmap(doc, 360, 360, customFonts, null, false)
+                val thumbPath = mediaFileManager.saveThumbnail(doc.projectId, thumb)
+                thumb.recycle()
+                projectRepository.saveImageProject(doc, thumbPath, isAutosave = false)
+            }.isSuccess
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _uiState.value = _uiState.value.copy(
+                    isSaved = saved,
+                    statusMessage = if (saved) "Project saved locally" else "Could not save project"
+                )
+            }
         }
     }
 
@@ -1357,8 +1535,14 @@ class ImageEditorViewModel(
         val doc = _uiState.value.document
         val finalTitle = customTitle?.trim()?.takeIf { it.isNotEmpty() } ?: doc.title
         viewModelScope.launch(Dispatchers.IO) {
-            templateRepository.savePersonalTemplate(finalTitle, category, doc.copy(title = finalTitle))
-            _uiState.value = _uiState.value.copy(statusMessage = "Saved \"$finalTitle\" to My Templates")
+            val ok = runCatching {
+                templateRepository.savePersonalTemplate(finalTitle, category, doc.copy(title = finalTitle))
+            }.isSuccess
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                _uiState.value = _uiState.value.copy(
+                    statusMessage = if (ok) "Saved \"$finalTitle\" to My Templates" else "Could not save template"
+                )
+            }
         }
     }
 
@@ -1469,9 +1653,11 @@ class ImageEditorViewModel(
         _uiState.value = _uiState.value.copy(isSaved = false)
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(1500L)
-            projectRepository.saveImageProject(doc, isAutosave = true)
-            preferences.setLastAutosaveProjectId(doc.projectId)
+            delay(700L)
+            runCatching {
+                projectRepository.saveImageProject(doc, isAutosave = true)
+                preferences.setLastAutosaveProjectId(doc.projectId)
+            }
             _uiState.value = _uiState.value.copy(isSaved = true)
         }
     }

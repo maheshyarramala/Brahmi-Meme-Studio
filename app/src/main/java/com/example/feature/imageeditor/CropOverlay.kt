@@ -532,20 +532,35 @@ fun InteractiveCropStage(
             }
         }
 
-        // Optional Shape Cutout Strip (keeps Circle / Rounded / Preset masks one tap away in full-screen crop)
+        // Frame Shape Cutout Strip (only non-duplicate mask shapes: Rect, Circle, Rounded)
         if (onSelectMaskShape != null) {
-            val maskScrollState = rememberScrollState()
+            val frameShapes = remember {
+                listOf(
+                    CropMaskShape.NONE to "Rect",
+                    CropMaskShape.CIRCLE to "Circle",
+                    CropMaskShape.ROUNDED to "Rounded"
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScrollFade(maskScrollState, Color(0xFF06080E), fadeWidth = 24.dp)
-                    .horizontalScroll(maskScrollState)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CropMaskShape.entries.forEach { shape ->
-                    val isSel = cropMaskShape == shape
+                Text(
+                    "Shape:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.65f),
+                    maxLines = 1,
+                    softWrap = false
+                )
+                frameShapes.forEach { (shape, shapeLabel) ->
+                    val isSel = if (shape == CropMaskShape.NONE) {
+                        cropMaskShape != CropMaskShape.CIRCLE && cropMaskShape != CropMaskShape.ROUNDED
+                    } else {
+                        cropMaskShape == shape
+                    }
                     Surface(
                         color = if (isSel) ElectricViolet.copy(alpha = 0.28f) else Color(0xFF141824),
                         shape = RoundedCornerShape(8.dp),
@@ -562,12 +577,14 @@ fun InteractiveCropStage(
                             .testTag("crop_mask_${shape.name.lowercase()}")
                     ) {
                         Text(
-                            shape.label,
-                            style = MaterialTheme.typography.labelSmall,
+                            shapeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium
+                            ),
                             color = if (isSel) ElectricCyan else Color.White.copy(alpha = 0.85f),
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }

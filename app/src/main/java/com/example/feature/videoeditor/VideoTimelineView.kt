@@ -122,17 +122,17 @@ fun VideoTimelineView(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color(0xFF0A0D16))
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .verticalScroll(vScroll)
     ) {
         // Fixed Track Header Column
         Column(
             modifier = Modifier
                 .width(102.dp)
-                .background(Color(0xFF111624))
+                .background(MaterialTheme.colorScheme.surfaceContainer)
         ) {
             Box(modifier = Modifier.height(26.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("TRACKS", style = MaterialTheme.typography.labelSmall, color = Color(0xFF7B87A8))
+                Text("TRACKS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             project.tracks.forEach { track ->
                 Row(
@@ -160,7 +160,7 @@ fun VideoTimelineView(
                             Icon(
                                 imageVector = if (track.isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                 contentDescription = if (track.isMuted) "Unmute ${track.label}" else "Mute ${track.label}",
-                                tint = if (track.isMuted) Color(0xFFFF5E7E) else Color(0xFF7B87A8),
+                                tint = if (track.isMuted) Color(0xFFFF5E7E) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -201,7 +201,7 @@ fun VideoTimelineView(
                         modifier = Modifier
                             .height(26.dp)
                             .fillMaxWidth()
-                            .background(Color(0xFF0E1320))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .pointerInput(pxPerMs, displayDurationMs) {
                                 detectTapGestures { offset ->
                                     if (pxPerMs > 0f) {
@@ -230,7 +230,7 @@ fun VideoTimelineView(
                                 Text(
                                     text = formatTimeMs(s * 1000L, includeTenths = false),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF6B7798),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 3.dp)
                                 )
                             }
@@ -269,7 +269,7 @@ fun VideoTimelineView(
                                 .height(48.dp)
                                 .fillMaxWidth()
                                 .padding(vertical = 3.dp)
-                                .background(Color(0xFF0D111D))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         ) {
                             // Video / Image Overlay Clips with tiled LRU-cached filmstrip thumbnails
                             val timelineHapticView = LocalView.current
@@ -416,7 +416,7 @@ fun VideoTimelineView(
                                     onClick = { onSelectTextClip(tc.id) },
                                     color = accent.copy(alpha = if (selected) 0.9f else 0.48f),
                                     shape = RoundedCornerShape(6.dp),
-                                    border = if (selected) BorderStroke(2.dp, Color.White) else null,
+                                    border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else null,
                                     modifier = Modifier.offset(x = startDp).width(widthDp).fillMaxHeight()
                                 ) {
                                     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp), contentAlignment = Alignment.CenterStart) {
@@ -448,10 +448,11 @@ fun VideoTimelineView(
                                             else -> 0.34f
                                         }),
                                         shape = RoundedCornerShape(6.dp),
-                                        border = if (selected) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, accent),
+                                        border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface) else BorderStroke(1.dp, accent),
                                         modifier = Modifier.fillMaxSize()
                                     ) {
                                         Box(modifier = Modifier.fillMaxSize()) {
+                                            val barBaseColor = MaterialTheme.colorScheme.onSurface
                                             Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = if (selected) 12.dp else 2.dp, vertical = 4.dp)) {
                                                 val peaks = ac.waveformPeaks.ifEmpty {
                                                     val bars = (size.width / 6f).toInt().coerceIn(6, 28)
@@ -474,7 +475,7 @@ fun VideoTimelineView(
                                                     val h = (peak * env * size.height * 0.85f).coerceAtLeast(2.5f)
                                                     val x = i * stepX + stepX / 2f
                                                     drawLine(
-                                                        color = Color.White.copy(alpha = barAlpha),
+                                                        color = barBaseColor.copy(alpha = barAlpha),
                                                         start = Offset(x, midY - h / 2f),
                                                         end = Offset(x, midY + h / 2f),
                                                         strokeWidth = (stepX * 0.55f).coerceIn(1.5f, 4f)
@@ -502,7 +503,7 @@ fun VideoTimelineView(
                                             Text(
                                                 text = "${if (ac.isMuted) "🔇 " else ""}${if (ac.isLooping) "↻ " else ""}${ac.displayName}",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (ac.isMuted) Color.White.copy(alpha = 0.6f) else Color.White,
+                                                color = if (ac.isMuted) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.align(Alignment.TopStart).padding(horizontal = if (selected) 14.dp else 4.dp, vertical = 1.dp)

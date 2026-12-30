@@ -43,7 +43,8 @@ data class CollageUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val exportState: ExportState = ExportState.Idle,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val isSaved: Boolean = true
 ) {
     val selectedCaption: CollageCaption? get() = document.captions.find { it.id == selectedCaptionId }
 }
@@ -770,12 +771,18 @@ class CollageViewModel(
 
     fun saveProjectNow(customFonts: List<AppFont> = emptyList()) {
         val doc = _uiState.value.document
+        _uiState.value = _uiState.value.copy(isSaved = false)
         viewModelScope.launch(Dispatchers.IO) {
-            val thumb = renderEngine.renderCollageToBitmap(doc, 360, 360, null, null, null, customFonts)
-            val path = mediaFileManager.saveThumbnail(doc.projectId, thumb)
-            thumb.recycle()
-            projectRepository.saveCollageProject(doc, path, isAutosave = false)
-            _uiState.value = _uiState.value.copy(statusMessage = "Collage saved locally")
+            val saved = runCatching {
+                val thumb = renderEngine.renderCollageToBitmap(doc, 360, 360, null, null, null, customFonts)
+                val path = mediaFileManager.saveThumbnail(doc.projectId, thumb)
+                thumb.recycle()
+                projectRepository.saveCollageProject(doc, path, isAutosave = false)
+            }.isSuccess
+            _uiState.value = _uiState.value.copy(
+                isSaved = saved,
+                statusMessage = if (saved) "Collage saved locally" else "Could not save collage"
+            )
         }
     }
 
@@ -822,11 +829,17 @@ class CollageViewModel(
     fun clearStatus() { _uiState.value = _uiState.value.copy(statusMessage = null) }
 
     private fun scheduleAutosave(doc: CollageProjectDocument) {
+        _uiState.value = _uiState.value.copy(isSaved = false)
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(1500L)
-            projectRepository.saveCollageProject(doc, isAutosave = true)
-            preferences.setLastAutosaveProjectId(doc.projectId)
+            delay(700L)
+            val saved = runCatching {
+                projectRepository.saveCollageProject(doc, isAutosave = true)
+                preferences.setLastAutosaveProjectId(doc.projectId)
+            }.isSuccess
+            if (saved && _uiState.value.document.projectId == doc.projectId) {
+                _uiState.value = _uiState.value.copy(isSaved = true)
+            }
         }
     }
 }

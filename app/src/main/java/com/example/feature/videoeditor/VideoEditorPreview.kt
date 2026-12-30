@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -462,13 +463,15 @@ internal fun VideoPreviewStage(
                                         if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
                                             moved = true
                                             event.changes.forEach { it.consume() }
-                                            viewModel.transformOverlayClip(
-                                                clipId = oc.id,
-                                                dxFraction = pan.x / viewportW,
-                                                dyFraction = pan.y / viewportH,
-                                                scaleFactor = zoom,
-                                                rotationDeltaDeg = rot
-                                            )
+                                            if (viewportW > 0f && viewportH > 0f) {
+                                                viewModel.transformOverlayClip(
+                                                    clipId = oc.id,
+                                                    dxFraction = pan.x / viewportW,
+                                                    dyFraction = pan.y / viewportH,
+                                                    scaleFactor = zoom,
+                                                    rotationDeltaDeg = rot
+                                                )
+                                            }
                                         }
                                     }
                                     if (!moved) viewModel.selectVideoClip(oc.id)
@@ -577,6 +580,47 @@ internal fun VideoPreviewStage(
                                 }
                             }
                         }
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(48.dp)
+                                    .testTag("vid_pip_resize_handle_${oc.id}")
+                                    .pointerInput(oc.id, viewportW, viewportH) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            down.consume()
+                                            var lastPos = down.position
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                                if (ch == null || !ch.pressed) break
+                                                ch.consume()
+                                                val delta = ch.position - lastPos
+                                                lastPos = ch.position
+                                                val factor = (1f + (delta.x + delta.y) / 220f).coerceIn(0.85f, 1.18f)
+                                                viewModel.transformOverlayClip(
+                                                    clipId = oc.id,
+                                                    dxFraction = 0f,
+                                                    dyFraction = 0f,
+                                                    scaleFactor = factor,
+                                                    rotationDeltaDeg = 0f
+                                                )
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.BottomEnd
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(4.dp)
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(2.dp, ElectricCyan, CircleShape)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -650,13 +694,15 @@ internal fun VideoPreviewStage(
                                         if (pan != Offset.Zero || zoom != 1f || rot != 0f) {
                                             moved = true
                                             event.changes.forEach { it.consume() }
-                                            viewModel.transformTextClip(
-                                                clipId = tc.id,
-                                                dxFraction = pan.x / viewportW,
-                                                dyFraction = pan.y / viewportH,
-                                                scaleFactor = zoom,
-                                                rotationDeltaDeg = rot
-                                            )
+                                            if (viewportW > 0f && viewportH > 0f) {
+                                                viewModel.transformTextClip(
+                                                    clipId = tc.id,
+                                                    dxFraction = pan.x / viewportW,
+                                                    dyFraction = pan.y / viewportH,
+                                                    scaleFactor = zoom,
+                                                    rotationDeltaDeg = rot
+                                                )
+                                            }
                                         }
                                     }
                                     if (!moved) viewModel.selectTextClip(tc.id)
@@ -688,6 +734,47 @@ internal fun VideoPreviewStage(
                                 shadow = if (strokePx <= 0.5f) shadowObj else null
                             )
                         )
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .offset(x = 16.dp, y = 14.dp)
+                                    .size(48.dp)
+                                    .testTag("vid_text_resize_handle_${tc.id}")
+                                    .pointerInput(tc.id, viewportW, viewportH) {
+                                        awaitEachGesture {
+                                            val down = awaitFirstDown(requireUnconsumed = false)
+                                            down.consume()
+                                            var lastPos = down.position
+                                            while (true) {
+                                                val ev = awaitPointerEvent()
+                                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                                if (ch == null || !ch.pressed) break
+                                                ch.consume()
+                                                val delta = ch.position - lastPos
+                                                lastPos = ch.position
+                                                val factor = (1f + (delta.x + delta.y) / 180f).coerceIn(0.85f, 1.18f)
+                                                viewModel.transformTextClip(
+                                                    clipId = tc.id,
+                                                    dxFraction = 0f,
+                                                    dyFraction = 0f,
+                                                    scaleFactor = factor,
+                                                    rotationDeltaDeg = 0f
+                                                )
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                        .border(2.dp, ElectricCyan, CircleShape)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -778,7 +865,9 @@ internal fun VideoPreviewStage(
                 message = state.statusMessage,
                 onDismiss = { viewModel.clearStatus() },
                 compact = true,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = if (state.project.showSafeArea) 34.dp else 4.dp)
             )
         }
     }

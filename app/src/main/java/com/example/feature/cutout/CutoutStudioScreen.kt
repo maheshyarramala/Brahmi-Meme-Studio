@@ -375,7 +375,7 @@ fun CutoutStudioScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(Color(0xFF090C14))
+                .background(if (workingBitmap != null) Color(0xFF090C14) else MaterialTheme.colorScheme.surfaceContainerLowest)
                 .padding(12.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -699,12 +699,12 @@ fun CutoutStudioScreen(
                 ) {
                     Icon(Icons.Rounded.ContentCut, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(48.dp))
                     Spacer(Modifier.height(10.dp))
-                    Text("Cutout Studio & BG Eraser", style = MaterialTheme.typography.titleMedium, color = Color.White)
+                    Text("Cutout Studio & BG Eraser", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Slice out reaction faces with Lasso, Erase/Restore brushes, or tap to remove white/green backgrounds — 100% offline.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF9AA5C4),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                     Spacer(Modifier.height(16.dp))
@@ -743,7 +743,9 @@ fun CutoutStudioScreen(
                 message = statusMessage,
                 onDismiss = { statusMessage = null },
                 compact = true,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 6.dp)
             )
         }
 

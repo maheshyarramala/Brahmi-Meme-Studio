@@ -60,7 +60,8 @@ data class VideoEditorUiState(
     val isCropModeActive: Boolean = false,
     val isLoopPlayback: Boolean = false,
     val recentColors: List<Long> = emptyList(),
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val isSaved: Boolean = true
 ) {
     val totalDurationMs: Long get() = TimelineEngine.computeTotalDurationMs(project)
     val selectedVideoClip: VideoClip? get() = ClipManager.findClip(project, selectedClipId)
@@ -1061,9 +1062,15 @@ class VideoEditorViewModel(
 
     fun saveProjectNow() {
         val doc = _uiState.value.project
+        _uiState.value = _uiState.value.copy(isSaved = false)
         viewModelScope.launch(Dispatchers.IO) {
-            projectRepository.saveVideoProject(doc, isAutosave = false)
-            _uiState.value = _uiState.value.copy(statusMessage = "Video project saved locally")
+            val saved = runCatching {
+                projectRepository.saveVideoProject(doc, isAutosave = false)
+            }.isSuccess
+            _uiState.value = _uiState.value.copy(
+                isSaved = saved,
+                statusMessage = if (saved) "Video project saved locally" else "Could not save project"
+            )
         }
     }
 
@@ -1162,11 +1169,17 @@ class VideoEditorViewModel(
     fun clearStatus() { _uiState.value = _uiState.value.copy(statusMessage = null) }
 
     private fun scheduleAutosave(doc: VideoProjectDocument) {
+        _uiState.value = _uiState.value.copy(isSaved = false)
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch(Dispatchers.IO) {
-            delay(1800L)
-            projectRepository.saveVideoProject(doc, isAutosave = true)
-            preferences.setLastAutosaveProjectId(doc.projectId)
+            delay(700L)
+            val saved = runCatching {
+                projectRepository.saveVideoProject(doc, isAutosave = true)
+                preferences.setLastAutosaveProjectId(doc.projectId)
+            }.isSuccess
+            if (saved && _uiState.value.project.projectId == doc.projectId) {
+                _uiState.value = _uiState.value.copy(isSaved = true)
+            }
         }
     }
 }

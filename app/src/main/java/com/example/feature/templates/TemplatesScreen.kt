@@ -132,10 +132,12 @@ fun TemplatePreviewSurface(
     }
 
     val isNonSquare = preset.widthPx != preset.heightPx
+    val fallbackBgColor = MaterialTheme.colorScheme.surfaceContainer
+    val fallbackBgColorHigh = MaterialTheme.colorScheme.surfaceContainerHigh
     Box(
         modifier = modifier.background(
             if (isNonSquare) {
-                Brush.linearGradient(listOf(Color(0xFF0E1118), Color(0xFF171C28)))
+                Brush.linearGradient(listOf(fallbackBgColor, fallbackBgColorHigh))
             } else {
                 Brush.linearGradient(listOf(Color(template.primaryBgHex), Color(template.secondaryBgHex)))
             }
@@ -151,18 +153,28 @@ fun TemplatePreviewSurface(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            if (template.panelColors.size >= 2) {
+            val hasPanelColors = template.panelColors.size >= 2
+            if (hasPanelColors) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     template.panelColors.forEach { hex ->
                         Box(modifier = Modifier.weight(1f).fillMaxWidth().background(Color(hex)))
                     }
                 }
             }
+            val labelColor = if (isNonSquare && !hasPanelColors) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                val sampleHex = if (hasPanelColors) template.panelColors.first().toInt() else template.primaryBgHex.toInt()
+                val lum = 0.299 * ((sampleHex shr 16) and 0xFF) +
+                    0.587 * ((sampleHex shr 8) and 0xFF) +
+                    0.114 * (sampleHex and 0xFF)
+                if (lum > 150.0) Color(0xFF111520) else Color.White
+            }
             Box(modifier = Modifier.fillMaxSize().padding(10.dp), contentAlignment = Alignment.Center) {
                 Text(
                     text = template.title.uppercase(),
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
+                    color = labelColor,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                     maxLines = 2,

@@ -101,7 +101,16 @@ data class ImageAdjustments(
     val rotationQuarterTurns: Int = 0, // 0,1,2,3
     val flipHorizontal: Boolean = false,
     val flipVertical: Boolean = false,
-    val cropMaskShape: CropMaskShape = CropMaskShape.NONE
+    val cropMaskShape: CropMaskShape = CropMaskShape.NONE,
+    val straightenAngleDeg: Float = 0f, // -45f..45f free-angle straighten
+    val blurFillBackground: Boolean = false,
+    val blurFillStrength: Float = 0.65f, // 0.15f..1f
+    val duotoneEnabled: Boolean = false,
+    val duotoneDarkHex: Long = 0xFF1A0933L,
+    val duotoneLightHex: Long = 0xFFFFD43BL,
+    val colorPopEnabled: Boolean = false,
+    val colorPopHueDeg: Float = 0f,     // 0f..360f
+    val colorPopToleranceDeg: Float = 32f // 10f..90f
 )
 
 /**
@@ -335,7 +344,8 @@ data class ImageOverlayLayer(
     val cropLeft: Float = 0f,
     val cropTop: Float = 0f,
     val cropRight: Float = 1f,
-    val cropBottom: Float = 1f
+    val cropBottom: Float = 1f,
+    val eraseStrokes: List<DrawingStroke> = emptyList()
 ) : MemeLayer() {
     override fun withTransform(
         x: Float, y: Float, scale: Float, rotationDeg: Float, opacity: Float
@@ -369,7 +379,8 @@ enum class BrushStyle(val label: String) {
     ERASER("Eraser"),
     CENSOR_MOSAIC("Mosaic"),
     CENSOR_BLUR("Blur"),
-    CENSOR_REDACT("Redact")
+    CENSOR_REDACT("Redact"),
+    SPOT_HEAL("Heal")
 }
 
 data class StrokePoint(val x: Float, val y: Float)
@@ -455,7 +466,9 @@ data class ImageProjectDocument(
     val headerBarColorHex: Long = 0xFFFFFFFFL,
     val layers: List<MemeLayer> = emptyList(),
     val showSafeArea: Boolean = false,
-    val safeAreaPreset: SafeAreaPreset = SafeAreaPreset.NONE
+    val safeAreaPreset: SafeAreaPreset = SafeAreaPreset.NONE,
+    val panelGapPx: Float = 0f,
+    val panelCornerRadiusPx: Float = 0f
 ) {
     companion object {
         const val CURRENT_SCHEMA_VERSION = 1

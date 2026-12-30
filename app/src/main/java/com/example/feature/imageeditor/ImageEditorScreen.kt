@@ -178,6 +178,7 @@ fun ImageEditorScreen(
 
     // Active freehand stroke + committed strokes awaiting the async bitmap render (eliminates flicker!)
     val liveStrokePoints = remember { mutableStateListOf<StrokePoint>() }
+    val liveOverlayEraseScreenPts = remember { mutableStateListOf<StrokePoint>() }
     val pendingStrokes = remember { mutableStateListOf<DrawingStroke>() }
     var activeCursorPos by remember { mutableStateOf<Offset?>(null) }
     var docStrokeSignature by remember { mutableIntStateOf(0) }
@@ -188,6 +189,10 @@ fun ImageEditorScreen(
     var gestureScale by remember { mutableFloatStateOf(1f) }
     var gestureRotation by remember { mutableFloatStateOf(0f) }
     var isDraggingLayer by remember { mutableStateOf(false) }
+    var isDraggingHandle by remember { mutableStateOf(false) }
+    var liveEdgeWidthFraction by remember { mutableStateOf<Float?>(null) }
+    var liveEdgeHeightFraction by remember { mutableStateOf<Float?>(null) }
+    var handleReadoutLabel by remember { mutableStateOf<String?>(null) }
 
     // Canvas pinch-to-zoom for fine edits when no layer is selected
     var canvasZoom by remember { mutableFloatStateOf(1f) }
@@ -326,6 +331,7 @@ fun ImageEditorScreen(
     var originalPreviewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
     var splitCompareFraction by remember { mutableFloatStateOf(0.5f) }
     var activeLayerBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var activeLayerBounds by remember { mutableStateOf<com.example.core.rendering.RenderedLayerBounds?>(null) }
     var activeLayerRenderedFor by remember { mutableStateOf<com.example.domain.model.MemeLayer?>(null) }
     var renderedStrokeCount by remember { mutableIntStateOf(0) }
 
@@ -375,27 +381,30 @@ fun ImageEditorScreen(
     LaunchedEffect(selLayer, previewAspect, fonts, splitActiveLayer) {
         if (!splitActiveLayer) {
             activeLayerBitmap = null
+            activeLayerBounds = null
             activeLayerRenderedFor = null
             return@LaunchedEffect
         }
         if (activeLayerRenderedFor?.id != selLayer.id) {
             activeLayerBitmap = null
+            activeLayerBounds = null
             activeLayerRenderedFor = null
         }
         val targetW = if (previewAspect >= 1f) 720 else (720 * previewAspect).toInt().coerceAtLeast(320)
         val targetH = (targetW / previewAspect).toInt().coerceAtLeast(320)
         val docSnapshot = doc
-        val lyr = withContext(Dispatchers.Default) {
-            renderEngine.renderSingleLayerToBitmap(
+        val (lyr, bounds) = withContext(Dispatchers.Default) {
+            renderEngine.renderSingleLayerWithBounds(
                 document = docSnapshot,
                 layer = selLayer,
                 targetWidthPx = targetW,
                 targetHeightPx = targetH,
                 customFonts = fonts,
-                showSelectionBox = true
+                showSelectionBox = false
             )
         }
         activeLayerBitmap = lyr.asImageBitmap()
+        activeLayerBounds = bounds
         activeLayerRenderedFor = selLayer
     }
 
@@ -404,6 +413,12 @@ fun ImageEditorScreen(
             pendingStrokes.clear()
         }
         docStrokeSignature = currentStrokeCount
+    }
+
+    LaunchedEffect(state.activeTool, state.selectedLayerId) {
+        if (state.isOverlayEraseMode && (state.activeTool != "PHOTO" || state.selectedImageOverlayLayer == null)) {
+            viewModel.setOverlayEraseMode(false)
+        }
     }
 
     val isCropModeActiveInEditor = state.isCropModeActive && state.activeTool == "PHOTO"
@@ -706,6 +721,8 @@ fun ImageEditorScreen(
             val isEyedropper = state.isEyedropperActive
             val isCropMode = state.isCropModeActive && state.activeTool == "PHOTO"
             val selectedLayer = state.selectedLayer
+            val isOverlayEraseMode = state.isOverlayEraseMode && !isCropMode && !isEyedropper && state.selectedImageOverlayLayer != null
+            val activeEraseOverlay = if (isOverlayEraseMode) state.selectedImageOverlayLayer else null
 
             if (isCropMode) {
                 val activeOverlayTarget = cropTargetOverlay
@@ -817,6 +834,7 @@ fun ImageEditorScreen(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             fun sampleAt(pos: Offset): Long {
+                                if (bmp.isRecycled) return android.graphics.Color.WHITE.toLong()
                                 val px = ((pos.x / size.width.coerceAtLeast(1)) * bmp.width).toInt().coerceIn(0, bmp.width - 1)
                                 val py = ((pos.y / size.height.coerceAtLeast(1)) * bmp.height).toInt().coerceIn(0, bmp.height - 1)
                                 return runCatching { bmp.getPixel(px, py) }.getOrDefault(android.graphics.Color.WHITE).toLong()
@@ -838,9 +856,108 @@ fun ImageEditorScreen(
                             viewModel.pickBrushColorFromEyedropper(lastColor)
                         }
                     }
-                    // Zero-slop drawing gesture handler in DRAW mode (non-eyedropper)
-                    .pointerInput(isDrawMode, isEyedropper, state.activeBrushStyle, state.activeBrushColorHex, state.activeBrushWidth, state.activeBrushOpacity) {
-                        if (!isDrawMode || isEyedropper) return@pointerInput
+                    // Overlay inline Erase / Restore gesture (maps touch points into overlay normalized [0..1] space; 2 fingers zoom/pan)
+                    .pointerInput(isOverlayEraseMode, activeEraseOverlay?.id, state.overlayEraseIsRestore, state.overlayEraseWidth) {
+                        if (!isOverlayEraseMode) return@pointerInput
+                        awaitEachGesture {
+                            val ov = state.selectedImageOverlayLayer ?: return@awaitEachGesture
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+
+                            // Fast bounds-only aspect lookup matching ImageRenderEngine crop logic (supports file paths & content:// URIs)
+                            val ovAspect = runCatching {
+                                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                if (ov.imageUriOrPath.startsWith("content://")) {
+                                    hapticView.context.contentResolver.openInputStream(android.net.Uri.parse(ov.imageUriOrPath))?.use { stream ->
+                                        android.graphics.BitmapFactory.decodeStream(stream, null, opts)
+                                    }
+                                } else {
+                                    android.graphics.BitmapFactory.decodeFile(ov.imageUriOrPath, opts)
+                                }
+                                val cw = opts.outWidth * (ov.cropRight - ov.cropLeft).coerceAtLeast(0.1f)
+                                val ch = opts.outHeight * (ov.cropBottom - ov.cropTop).coerceAtLeast(0.1f)
+                                if (cw > 0f && ch > 0f) ch / cw else 1f
+                            }.getOrDefault(1f)
+                            val drawW = (w * ov.widthFraction).coerceAtLeast(1f)
+                            val drawH = (drawW * ovAspect).coerceAtLeast(1f)
+                            val rad = Math.toRadians(-ov.rotationDeg.toDouble())
+                            val cosR = kotlin.math.cos(rad).toFloat()
+                            val sinR = kotlin.math.sin(rad).toFloat()
+                            val invScale = if (ov.scale > 0.05f) 1f / ov.scale else 1f
+                            val fx = if (ov.flipHorizontal) -1f else 1f
+                            val fy = if (ov.flipVertical) -1f else 1f
+
+                            fun toOverlayUv(pos: Offset): StrokePoint {
+                                val dx = (pos.x - ov.x * w) * invScale
+                                val dy = (pos.y - ov.y * h) * invScale
+                                val rx = (dx * cosR - dy * sinR) * fx
+                                val ry = (dx * sinR + dy * cosR) * fy
+                                return StrokePoint(
+                                    x = (rx / drawW + 0.5f).coerceIn(-0.2f, 1.2f),
+                                    y = (ry / drawH + 0.5f).coerceIn(-0.2f, 1.2f)
+                                )
+                            }
+
+                            val localPts = mutableListOf<StrokePoint>()
+                            var wasPinchZooming = false
+                            liveOverlayEraseScreenPts.clear()
+                            localPts.add(toOverlayUv(down.position))
+                            liveOverlayEraseScreenPts.add(StrokePoint((down.position.x / w).coerceIn(0f, 1f), (down.position.y / h).coerceIn(0f, 1f)))
+                            activeCursorPos = down.position
+
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0) break
+                                if (pressedCount >= 2) {
+                                    wasPinchZooming = true
+                                    localPts.clear()
+                                    liveOverlayEraseScreenPts.clear()
+                                    activeCursorPos = null
+                                    event.changes.forEach { it.consume() }
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    canvasZoom = (canvasZoom * zoom).coerceIn(1f, 5f)
+                                    if (canvasZoom > 1.02f) {
+                                        canvasPanX = (canvasPanX + pan.x * canvasZoom).coerceIn(-w * 0.8f * canvasZoom, w * 0.8f * canvasZoom)
+                                        canvasPanY = (canvasPanY + pan.y * canvasZoom).coerceIn(-h * 0.8f * canvasZoom, h * 0.8f * canvasZoom)
+                                    } else {
+                                        canvasPanX = 0f
+                                        canvasPanY = 0f
+                                    }
+                                    continue
+                                }
+                                if (wasPinchZooming) continue
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                                if (change == null || !change.pressed) break
+                                change.consume()
+                                val uv = toOverlayUv(change.position)
+                                val prev = localPts.lastOrNull()
+                                if (prev == null || kotlin.math.hypot((uv.x - prev.x).toDouble(), (uv.y - prev.y).toDouble()) >= 0.008) {
+                                    localPts.add(uv)
+                                    liveOverlayEraseScreenPts.add(StrokePoint((change.position.x / w).coerceIn(0f, 1f), (change.position.y / h).coerceIn(0f, 1f)))
+                                }
+                                activeCursorPos = change.position
+                            }
+                            liveOverlayEraseScreenPts.clear()
+                            activeCursorPos = null
+                            if (!wasPinchZooming && localPts.isNotEmpty()) {
+                                viewModel.appendOverlayEraseStroke(
+                                    layerId = ov.id,
+                                    stroke = DrawingStroke(
+                                        style = if (state.overlayEraseIsRestore) BrushStyle.PEN else BrushStyle.ERASER,
+                                        widthFraction = state.overlayEraseWidth,
+                                        points = localPts.toList()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    // Zero-slop drawing gesture handler in DRAW mode (2-finger pinch-zoom & pan cancels accidental stroke)
+                    .pointerInput(isDrawMode, isEyedropper, isOverlayEraseMode, state.activeBrushStyle, state.activeBrushColorHex, state.activeBrushWidth, state.activeBrushOpacity) {
+                        if (!isDrawMode || isEyedropper || isOverlayEraseMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
@@ -860,8 +977,29 @@ fun ImageEditorScreen(
                                 state.activeBrushStyle == BrushStyle.CIRCLE ||
                                 state.activeBrushStyle == BrushStyle.RECTANGLE
                             val pointerId = down.id
+                            var wasPinchZooming = false
                             while (true) {
                                 val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount == 0) break
+                                if (pressedCount >= 2) {
+                                    wasPinchZooming = true
+                                    liveStrokePoints.clear()
+                                    activeCursorPos = null
+                                    event.changes.forEach { it.consume() }
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    canvasZoom = (canvasZoom * zoom).coerceIn(1f, 5f)
+                                    if (canvasZoom > 1.02f) {
+                                        canvasPanX = (canvasPanX + pan.x * canvasZoom).coerceIn(-w * 0.8f * canvasZoom, w * 0.8f * canvasZoom)
+                                        canvasPanY = (canvasPanY + pan.y * canvasZoom).coerceIn(-h * 0.8f * canvasZoom, h * 0.8f * canvasZoom)
+                                    } else {
+                                        canvasPanX = 0f
+                                        canvasPanY = 0f
+                                    }
+                                    continue
+                                }
+                                if (wasPinchZooming) continue
                                 val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
                                 if (change == null || !change.pressed) break
                                 change.consume()
@@ -879,7 +1017,7 @@ fun ImageEditorScreen(
                                 activeCursorPos = change.position
                             }
 
-                            if (liveStrokePoints.isNotEmpty()) {
+                            if (!wasPinchZooming && liveStrokePoints.isNotEmpty()) {
                                 val effectiveColor = withBrushOpacity(state.activeBrushColorHex, state.activeBrushOpacity)
                                 val finishedStroke = DrawingStroke(
                                     style = state.activeBrushStyle,
@@ -888,22 +1026,24 @@ fun ImageEditorScreen(
                                     opacity = state.activeBrushOpacity,
                                     points = liveStrokePoints.toList()
                                 )
-                                if (finishedStroke.style != BrushStyle.ERASER) {
+                                if (finishedStroke.style != BrushStyle.ERASER && finishedStroke.style != BrushStyle.SPOT_HEAL) {
                                     pendingStrokes.add(finishedStroke)
                                 }
                                 liveStrokePoints.clear()
                                 activeCursorPos = null
                                 viewModel.appendDrawingStroke(finishedStroke)
                             } else {
+                                liveStrokePoints.clear()
                                 activeCursorPos = null
                             }
                         }
                     }
                     // Tap-to-select + live drag/pinch/rotate layer OR pinch-to-zoom canvas when no layer selected
-                    .pointerInput(isDrawMode, isEyedropper, isCropMode, state.selectedLayerId) {
-                        if (isDrawMode || isEyedropper || isCropMode) return@pointerInput
+                    .pointerInput(isDrawMode, isEyedropper, isCropMode, isOverlayEraseMode, state.selectedLayerId) {
+                        if (isDrawMode || isEyedropper || isCropMode || isOverlayEraseMode) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            if (down.isConsumed || isDraggingHandle) return@awaitEachGesture
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
                             var moved = false
@@ -922,6 +1062,7 @@ fun ImageEditorScreen(
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
+                                    if (isDraggingHandle) break
                                     if (event.changes.none { it.pressed }) break
                                     val pan = event.calculatePan()
                                     val zoom = event.calculateZoom()
@@ -954,6 +1095,9 @@ fun ImageEditorScreen(
                                                     snapReady = true
                                                 }
                                                 val sel = dragStartSel
+                                                if (sel != null && sel.isLocked) {
+                                                    continue
+                                                }
                                                 isDraggingLayer = true
                                                 totalPanX += pan.x / w
                                                 totalPanY += pan.y / h
@@ -1170,8 +1314,89 @@ fun ImageEditorScreen(
                     }
                 }
 
+                // Interactive razor-sharp corner & edge drag resize handles (Canva/CapCut style)
+                val selBounds = activeLayerBounds
+                if (selectedLayer != null && selBounds != null && !isDrawMode && !isCropMode && !isEyedropper && !isOverlayEraseMode && !state.isComparingOriginal && !isPeekingOriginal && selectedLayer.isVisible && selectedLayer !is DrawingLayer) {
+                    LayerSelectionHandlesOverlay(
+                        selectedLayer = selectedLayer,
+                        bounds = selBounds,
+                        canvasZoom = canvasZoom,
+                        gesturePanX = gesturePanX,
+                        gesturePanY = gesturePanY,
+                        gestureScale = gestureScale,
+                        gestureRotation = gestureRotation,
+                        liveEdgeWidthFraction = liveEdgeWidthFraction,
+                        liveEdgeHeightFraction = liveEdgeHeightFraction,
+                        onHandleDragStart = {
+                            isDraggingHandle = true
+                            StudioHaptics.tick(hapticView)
+                            viewModel.beginGestureUndo()
+                        },
+                        onCornerScaleChange = { scaleFactor, label ->
+                            gestureScale = scaleFactor.coerceIn(0.25f, 4.5f)
+                            handleReadoutLabel = label
+                        },
+                        onCornerScaleEnd = { finalScale ->
+                            if (kotlin.math.abs(finalScale - 1f) >= 0.01f) {
+                                viewModel.commitLayerGestureTransform(
+                                    layerId = selectedLayer.id,
+                                    dxFraction = 0f,
+                                    dyFraction = 0f,
+                                    scaleFactor = finalScale,
+                                    rotationDelta = 0f,
+                                    recordUndo = false
+                                )
+                            }
+                            gestureScale = 1f
+                            handleReadoutLabel = null
+                            isDraggingHandle = false
+                        },
+                        onTextWidthChange = { nextW ->
+                            liveEdgeWidthFraction = nextW
+                            handleReadoutLabel = "Text Width ${(nextW * 100).roundToInt()}%"
+                            viewModel.updateTextMaxWidthLive(selectedLayer.id, nextW)
+                        },
+                        onOverlayWidthChange = { nextW ->
+                            liveEdgeWidthFraction = nextW
+                            handleReadoutLabel = "Image Width ${(nextW * 100).roundToInt()}%"
+                            viewModel.updateOverlayWidthLive(selectedLayer.id, nextW)
+                        },
+                        onShapeSizeChange = { nextW, nextH ->
+                            liveEdgeWidthFraction = nextW
+                            liveEdgeHeightFraction = nextH
+                            handleReadoutLabel = "Size ${(nextW * 100).roundToInt()}% × ${(nextH * 100).roundToInt()}%"
+                            viewModel.updateShapeSizeLive(selectedLayer.id, nextW, nextH)
+                        },
+                        onEdgeDragEnd = {
+                            liveEdgeWidthFraction = null
+                            liveEdgeHeightFraction = null
+                            handleReadoutLabel = null
+                            isDraggingHandle = false
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
                 // Compact numeric transform readout pill (isolated composable so drags never recompose canvas)
-                if (isDraggingLayer && selectedLayer != null && !state.isComparingOriginal && !isCropMode) {
+                val activeHandleReadout = handleReadoutLabel
+                if (activeHandleReadout != null && !state.isComparingOriginal && !isCropMode) {
+                    Surface(
+                        color = Color(0xD80A0D16),
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, ElectricCyan.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 10.dp)
+                            .testTag("layer_handle_readout_pill")
+                    ) {
+                        Text(
+                            text = activeHandleReadout,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = ElectricCyan,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                } else if (isDraggingLayer && selectedLayer != null && !state.isComparingOriginal && !isCropMode) {
                     LiveTransformReadoutPill(
                         selectedLayer = selectedLayer,
                         gesturePanX = { gesturePanX },
@@ -1332,11 +1557,26 @@ fun ImageEditorScreen(
                 // Live + pending committed drawing overlay + brush preview ring + eyedropper hex loupe
                 val edPos = eyedropperHoverPos
                 val edCol = eyedropperHoverColor
-                if (pendingStrokes.isNotEmpty() || liveStrokePoints.isNotEmpty() || activeCursorPos != null || (edPos != null && edCol != null)) {
+                if (pendingStrokes.isNotEmpty() || liveStrokePoints.isNotEmpty() || liveOverlayEraseScreenPts.isNotEmpty() || activeCursorPos != null || (edPos != null && edCol != null)) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val minDim = minOf(size.width, size.height)
                         pendingStrokes.forEach { stroke ->
                             drawComposeStroke(stroke, size.width, size.height, minDim)
+                        }
+                        if (liveOverlayEraseScreenPts.isNotEmpty()) {
+                            val trailCol = if (state.overlayEraseIsRestore) com.example.ui.theme.StudioEmerald.copy(alpha = 0.55f) else StudioCoral.copy(alpha = 0.55f)
+                            val ovW = activeEraseOverlay?.let { size.width * it.widthFraction * it.scale } ?: (minDim * 0.4f)
+                            val strokeW = (state.overlayEraseWidth * ovW).coerceAtLeast(8f)
+                            if (liveOverlayEraseScreenPts.size == 1) {
+                                val p = liveOverlayEraseScreenPts[0]
+                                drawCircle(trailCol, radius = strokeW / 2f, center = Offset(p.x * size.width, p.y * size.height))
+                            } else {
+                                drawPath(
+                                    buildComposeSmoothPath(liveOverlayEraseScreenPts, size.width, size.height),
+                                    trailCol,
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
                         }
                         if (liveStrokePoints.isNotEmpty()) {
                             val activeStroke = DrawingStroke(
@@ -1350,21 +1590,38 @@ fun ImageEditorScreen(
                         }
                         val cursor = activeCursorPos
                         if (cursor != null) {
-                            val radiusMul = when (state.activeBrushStyle) {
-                                BrushStyle.ERASER -> 0.8f
-                                BrushStyle.HIGHLIGHTER -> 0.95f
-                                BrushStyle.CENSOR_MOSAIC -> 0.72f
-                                BrushStyle.CENSOR_BLUR -> 1.05f
-                                BrushStyle.CENSOR_REDACT -> 0.85f
-                                else -> 0.5f
+                            val radius = if (isOverlayEraseMode) {
+                                val ovW = activeEraseOverlay?.let { size.width * it.widthFraction * it.scale } ?: (minDim * 0.4f)
+                                (state.overlayEraseWidth * ovW * 0.5f).coerceAtLeast(8f)
+                            } else {
+                                val radiusMul = when (state.activeBrushStyle) {
+                                    BrushStyle.ERASER -> 0.8f
+                                    BrushStyle.HIGHLIGHTER -> 0.95f
+                                    BrushStyle.CENSOR_MOSAIC -> 0.72f
+                                    BrushStyle.CENSOR_BLUR -> 1.05f
+                                    BrushStyle.CENSOR_REDACT -> 0.85f
+                                    BrushStyle.SPOT_HEAL -> 0.95f
+                                    else -> 0.5f
+                                }
+                                (state.activeBrushWidth * minDim * radiusMul).coerceAtLeast(8f)
                             }
-                            val radius = (state.activeBrushWidth * minDim * radiusMul).coerceAtLeast(8f)
-                            val ringColor = when (state.activeBrushStyle) {
-                                BrushStyle.ERASER, BrushStyle.CENSOR_MOSAIC, BrushStyle.CENSOR_BLUR, BrushStyle.CENSOR_REDACT -> Color.White.copy(alpha = 0.9f)
+                            val ringColor = if (isOverlayEraseMode) {
+                                if (state.overlayEraseIsRestore) com.example.ui.theme.StudioEmerald else StudioCoral
+                            } else when (state.activeBrushStyle) {
+                                BrushStyle.ERASER -> StudioCoral
+                                BrushStyle.SPOT_HEAL -> ElectricCyan
+                                BrushStyle.CENSOR_MOSAIC, BrushStyle.CENSOR_BLUR, BrushStyle.CENSOR_REDACT -> Color.White.copy(alpha = 0.9f)
                                 else -> Color(state.activeBrushColorHex).copy(alpha = 0.92f)
                             }
+                            if (isOverlayEraseMode || state.activeBrushStyle == BrushStyle.ERASER) {
+                                drawCircle(
+                                    color = if (isOverlayEraseMode && state.overlayEraseIsRestore) com.example.ui.theme.StudioEmerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.22f),
+                                    radius = radius,
+                                    center = cursor
+                                )
+                            }
                             drawCircle(
-                                color = Color.Black.copy(alpha = 0.5f),
+                                color = Color.Black.copy(alpha = 0.55f),
                                 radius = radius + 1.5f,
                                 center = cursor,
                                 style = Stroke(width = 3f)
@@ -1373,7 +1630,7 @@ fun ImageEditorScreen(
                                 color = ringColor,
                                 radius = radius,
                                 center = cursor,
-                                style = Stroke(width = 2.2f)
+                                style = Stroke(width = 2.4f)
                             )
                         }
                         if (edPos != null && edCol != null) {
@@ -1392,7 +1649,7 @@ fun ImageEditorScreen(
                         val rgb = (edCol.red * 255).toInt().shl(16) or
                             (edCol.green * 255).toInt().shl(8) or
                             (edCol.blue * 255).toInt()
-                        val hexText = String.format("#%06X", rgb and 0xFFFFFF)
+                        val hexText = String.format(java.util.Locale.US, "#%06X", rgb and 0xFFFFFF)
                         Surface(
                             color = Color(0xE60A0D16),
                             shape = RoundedCornerShape(50),
@@ -1423,6 +1680,38 @@ fun ImageEditorScreen(
                     }
                 }
             }
+            }
+
+            if (state.isOverlayEraseMode && !isCropMode && !isEyedropper && state.selectedImageOverlayLayer != null) {
+                Surface(
+                    color = Color(0xE60A0D16),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(
+                        1.dp,
+                        if (state.overlayEraseIsRestore) com.example.ui.theme.StudioEmerald else StudioCoral
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 8.dp)
+                        .testTag("overlay_erase_active_pill")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                    ) {
+                        Text(
+                            if (state.overlayEraseIsRestore) "Restoring overlay • 2 fingers zoom" else "Erasing overlay • 2 fingers zoom",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.overlayEraseIsRestore) com.example.ui.theme.StudioEmerald else StudioCoral
+                        )
+                        IconButton(
+                            onClick = { viewModel.setOverlayEraseMode(false) },
+                            modifier = Modifier.testTag("overlay_erase_done_btn")
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = "Done erasing", tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
 
             if (isEyedropper && eyedropperHoverPos == null && !isCropMode) {
@@ -1482,7 +1771,7 @@ fun ImageEditorScreen(
                 }
             }
 
-            if (!isCropMode && !state.isComparingOriginal && !isEyedropper) {
+            if (!isCropMode && !state.isComparingOriginal && !isEyedropper && !isDraggingLayer) {
                 Surface(
                     color = if (isPeekingOriginal) StudioCoral.copy(alpha = 0.25f) else Color(0xCC121726),
                     shape = RoundedCornerShape(50),
@@ -1531,8 +1820,8 @@ fun ImageEditorScreen(
                 }
             }
 
-            // Layer-anchored one-finger rotate handle pill (isolated composable so drags never recompose canvas)
-            if (!isCropMode && !isDrawMode && !isEyedropper && selectedLayer != null && !selectedLayer.isLocked && selectedLayer !is DrawingLayer) {
+            // Layer-anchored one-finger rotate handle pill (hidden during erase/crop/draw so it never blocks touches)
+            if (!isCropMode && !isDrawMode && !isEyedropper && !isOverlayEraseMode && !isDraggingHandle && selectedLayer != null && !selectedLayer.isLocked && selectedLayer !is DrawingLayer) {
                 LayerRotateHandleKnob(
                     selectedLayer = selectedLayer,
                     containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f),
@@ -1561,7 +1850,10 @@ fun ImageEditorScreen(
             StudioStatusPill(
                 message = state.statusMessage,
                 onDismiss = { viewModel.clearStatusMessage() },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = if (isEyedropper || isOverlayEraseMode || canvasZoom > 1.05f) 48.dp else 4.dp)
             )
         }
 
@@ -1592,12 +1884,42 @@ fun ImageEditorScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .pointerInput(basePanelHeightDp, maxPanelHeightDp) {
-                            detectVerticalDragGestures { _, dragAmountPx ->
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    StudioHaptics.tick(hapticView)
+                                    panelState.reset()
+                                }
+                            )
+                        }
+                        .pointerInput(basePanelHeightDp, maxPanelHeightDp) {
+                            detectVerticalDragGestures(
+                                onDragStart = { isDraggingPanel = true },
+                                onDragEnd = { isDraggingPanel = false },
+                                onDragCancel = { isDraggingPanel = false }
+                            ) { _, dragAmountPx ->
                                 val deltaDp = with(density) { (-dragAmountPx).toDp() }
                                 onDragPanelDelta(deltaDp)
                             }
                         }
                 ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(36.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isDraggingPanel) MaterialTheme.colorScheme.secondary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                )
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1679,6 +2001,7 @@ fun ImageEditorScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
                 }
@@ -1982,6 +2305,17 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeStroke(
                 drawPath(path, blurPreviewColor, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
+        BrushStyle.SPOT_HEAL -> {
+            val healPreviewColor = Color(0x6600D2FF)
+            val width = strokePx * 1.9f
+            if (stroke.points.size == 1) {
+                val p = stroke.points[0]
+                drawCircle(healPreviewColor, radius = width / 2f, center = Offset(p.x * w, p.y * h))
+            } else {
+                val path = buildComposeSmoothPath(stroke.points, w, h)
+                drawPath(path, healPreviewColor, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+        }
         BrushStyle.CENSOR_REDACT -> {
             val barColor = Color(0xEE0C0E14)
             if (stroke.points.size == 1) {
@@ -2011,14 +2345,18 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeStroke(
             }
         }
         BrushStyle.ERASER -> {
-            val eraserColor = Color.White.copy(alpha = 0.35f)
+            val eraserFill = Color.White.copy(alpha = 0.28f)
+            val eraserEdge = StudioCoral.copy(alpha = 0.85f)
             val width = strokePx * 1.6f
             if (stroke.points.size == 1) {
                 val p = stroke.points[0]
-                drawCircle(eraserColor, radius = width / 2f, center = Offset(p.x * w, p.y * h))
+                val c = Offset(p.x * w, p.y * h)
+                drawCircle(eraserFill, radius = width / 2f, center = c)
+                drawCircle(eraserEdge, radius = width / 2f, center = c, style = Stroke(width = 2f))
             } else {
                 val path = buildComposeSmoothPath(stroke.points, w, h)
-                drawPath(path, eraserColor, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, eraserFill, style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(path, eraserEdge, style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
         }
         BrushStyle.LINE, BrushStyle.ARROW, BrushStyle.CIRCLE, BrushStyle.RECTANGLE -> {
@@ -2070,7 +2408,8 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawComposeStroke(
                 BrushStyle.ERASER,
                 BrushStyle.CENSOR_MOSAIC,
                 BrushStyle.CENSOR_BLUR,
-                BrushStyle.CENSOR_REDACT -> Unit
+                BrushStyle.CENSOR_REDACT,
+                BrushStyle.SPOT_HEAL -> Unit
             }
         }
         BrushStyle.NEON_GLOW -> {
@@ -2146,11 +2485,312 @@ private fun LiveTransformReadoutPill(
         modifier = modifier
     ) {
         Text(
-            text = "X $liveX% • Y $liveY% • ${"%.2f".format(liveScale)}× • ${liveRot}°",
+            text = "X $liveX% • Y $liveY% • ${String.format(java.util.Locale.US, "%.2f", liveScale)}× • ${liveRot}°",
             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
             color = ElectricCyan,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
         )
+    }
+}
+
+private enum class ResizeHandleKind {
+    TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT,
+    EDGE_LEFT, EDGE_RIGHT, EDGE_TOP, EDGE_BOTTOM
+}
+
+@Composable
+private fun LayerSelectionHandlesOverlay(
+    selectedLayer: com.example.domain.model.MemeLayer,
+    bounds: com.example.core.rendering.RenderedLayerBounds,
+    canvasZoom: Float,
+    gesturePanX: Float,
+    gesturePanY: Float,
+    gestureScale: Float,
+    gestureRotation: Float,
+    liveEdgeWidthFraction: Float?,
+    liveEdgeHeightFraction: Float?,
+    onHandleDragStart: () -> Unit,
+    onCornerScaleChange: (Float, String) -> Unit,
+    onCornerScaleEnd: (Float) -> Unit,
+    onTextWidthChange: (Float) -> Unit,
+    onOverlayWidthChange: (Float) -> Unit,
+    onShapeSizeChange: (Float, Float) -> Unit,
+    onEdgeDragEnd: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val invZoom = 1f / canvasZoom.coerceAtLeast(1f)
+    val padPx = with(density) { 8.dp.toPx() } * invZoom
+    val cornerR = with(density) { 7.5.dp.toPx() } * invZoom
+    val strokeW = with(density) { 1.8.dp.toPx() } * invZoom
+    val edgePillLen = with(density) { 20.dp.toPx() } * invZoom
+    val edgePillThick = with(density) { 6.dp.toPx() } * invZoom
+    val hitRadiusPx = with(density) { 26.dp.toPx() } * invZoom
+
+    val curScale = selectedLayer.scale * gestureScale
+    val rotDeg = selectedLayer.rotationDeg + gestureRotation
+    val isLocked = selectedLayer.isLocked
+
+    val isStraightText = selectedLayer is com.example.domain.model.TextLayer &&
+        kotlin.math.abs(selectedLayer.curveDeg) < 4f
+    val isOverlay = selectedLayer is com.example.domain.model.ImageOverlayLayer
+    val isShape = selectedLayer is com.example.domain.model.ShapeLayer
+
+    BoxWithConstraints(modifier = modifier) {
+        val cw = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val ch = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+        val effectiveWFrac = when {
+            isStraightText -> liveEdgeWidthFraction ?: bounds.boxWidthFraction
+            isOverlay && liveEdgeWidthFraction != null -> {
+                val baseW = selectedLayer.widthFraction.coerceAtLeast(0.05f)
+                bounds.widthFraction * (liveEdgeWidthFraction / baseW)
+            }
+            isShape && liveEdgeWidthFraction != null -> liveEdgeWidthFraction
+            else -> bounds.widthFraction
+        }
+        val effectiveHFrac = when {
+            isOverlay && liveEdgeWidthFraction != null -> {
+                val baseW = selectedLayer.widthFraction.coerceAtLeast(0.05f)
+                bounds.heightFraction * (liveEdgeWidthFraction / baseW)
+            }
+            isShape && liveEdgeHeightFraction != null -> liveEdgeHeightFraction
+            else -> bounds.heightFraction
+        }
+
+        val cx = (selectedLayer.x + gesturePanX) * cw
+        val cy = (selectedLayer.y + gesturePanY) * ch
+        val halfW = (effectiveWFrac * cw * curScale) * 0.5f + padPx
+        val halfH = (effectiveHFrac * ch * curScale) * 0.5f + padPx
+        val rad = Math.toRadians(rotDeg.toDouble())
+        val cosR = kotlin.math.cos(rad).toFloat()
+        val sinR = kotlin.math.sin(rad).toFloat()
+
+        val currentLayerRef = androidx.compose.runtime.rememberUpdatedState(selectedLayer)
+        val currentBoundsRef = androidx.compose.runtime.rememberUpdatedState(bounds)
+        val currentHalfW = androidx.compose.runtime.rememberUpdatedState(halfW)
+        val currentHalfH = androidx.compose.runtime.rememberUpdatedState(halfH)
+        val currentCx = androidx.compose.runtime.rememberUpdatedState(cx)
+        val currentCy = androidx.compose.runtime.rememberUpdatedState(cy)
+        val currentCosR = androidx.compose.runtime.rememberUpdatedState(cosR)
+        val currentSinR = androidx.compose.runtime.rememberUpdatedState(sinR)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (!isLocked) {
+                        Modifier.pointerInput(selectedLayer.id, cw, ch, invZoom) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val lx0 = (down.position.x - currentCx.value) * currentCosR.value + (down.position.y - currentCy.value) * currentSinR.value
+                                val ly0 = -(down.position.x - currentCx.value) * currentSinR.value + (down.position.y - currentCy.value) * currentCosR.value
+                                val hw = currentHalfW.value
+                                val hh = currentHalfH.value
+
+                                fun dist(ax: Float, ay: Float): Float =
+                                    kotlin.math.hypot((lx0 - ax).toDouble(), (ly0 - ay).toDouble()).toFloat()
+
+                                val hit = when {
+                                    dist(-hw, -hh) <= hitRadiusPx -> ResizeHandleKind.TOP_LEFT
+                                    dist(hw, -hh) <= hitRadiusPx -> ResizeHandleKind.TOP_RIGHT
+                                    dist(-hw, hh) <= hitRadiusPx -> ResizeHandleKind.BOTTOM_LEFT
+                                    dist(hw, hh) <= hitRadiusPx -> ResizeHandleKind.BOTTOM_RIGHT
+                                    dist(-hw, 0f) <= hitRadiusPx -> ResizeHandleKind.EDGE_LEFT
+                                    dist(hw, 0f) <= hitRadiusPx -> ResizeHandleKind.EDGE_RIGHT
+                                    dist(0f, -hh) <= hitRadiusPx -> ResizeHandleKind.EDGE_TOP
+                                    dist(0f, hh) <= hitRadiusPx -> ResizeHandleKind.EDGE_BOTTOM
+                                    else -> null
+                                } ?: return@awaitEachGesture
+
+                                down.consume()
+                                onHandleDragStart()
+
+                                val startLayer = currentLayerRef.value
+                                val startScale = startLayer.scale.coerceAtLeast(0.15f)
+                                val startCenterDist = kotlin.math.hypot(lx0.toDouble(), ly0.toDouble()).toFloat().coerceAtLeast(18f)
+                                val startLocalAbsX = kotlin.math.abs(lx0).coerceAtLeast(18f)
+                                val startLocalAbsY = kotlin.math.abs(ly0).coerceAtLeast(18f)
+                                val startTextMaxW = (startLayer as? com.example.domain.model.TextLayer)?.maxWidthFraction ?: currentBoundsRef.value.boxWidthFraction
+                                val startOverlayW = (startLayer as? com.example.domain.model.ImageOverlayLayer)?.widthFraction ?: 0.38f
+                                val startShapeW = (startLayer as? com.example.domain.model.ShapeLayer)?.widthFraction ?: 0.36f
+                                val startShapeH = (startLayer as? com.example.domain.model.ShapeLayer)?.heightFraction ?: 0.18f
+                                val cR = currentCosR.value
+                                val sR = currentSinR.value
+                                val ox = currentCx.value
+                                val oy = currentCy.value
+
+                                var lastScaleFactor = 1f
+                                var isCornerOrUniformScale = false
+                                var lastEmitMs = 0L
+
+                                try {
+                                    while (true) {
+                                        val ev = awaitPointerEvent()
+                                        val chPt = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                        if (chPt == null || !chPt.pressed) break
+                                        chPt.consume()
+                                        val curLx = (chPt.position.x - ox) * cR + (chPt.position.y - oy) * sR
+                                        val curLy = -(chPt.position.x - ox) * sR + (chPt.position.y - oy) * cR
+
+                                        when (hit) {
+                                            ResizeHandleKind.TOP_LEFT,
+                                            ResizeHandleKind.TOP_RIGHT,
+                                            ResizeHandleKind.BOTTOM_LEFT,
+                                            ResizeHandleKind.BOTTOM_RIGHT -> {
+                                                isCornerOrUniformScale = true
+                                                val newDist = kotlin.math.hypot(curLx.toDouble(), curLy.toDouble()).toFloat()
+                                                lastScaleFactor = (newDist / startCenterDist).coerceIn(0.25f, 4.5f)
+                                                val previewScale = startScale * lastScaleFactor
+                                                val label = if (startLayer is com.example.domain.model.TextLayer) {
+                                                    "Text ${(startLayer.fontSizePx * previewScale).roundToInt()}px • ${String.format(java.util.Locale.US, "%.2f", previewScale)}×"
+                                                } else {
+                                                    "Scale ${String.format(java.util.Locale.US, "%.2f", previewScale)}×"
+                                                }
+                                                onCornerScaleChange(lastScaleFactor, label)
+                                            }
+                                            ResizeHandleKind.EDGE_LEFT, ResizeHandleKind.EDGE_RIGHT -> {
+                                                when (startLayer) {
+                                                    is com.example.domain.model.TextLayer -> {
+                                                        if (kotlin.math.abs(startLayer.curveDeg) < 4f) {
+                                                            val dx = kotlin.math.abs(curLx) - startLocalAbsX
+                                                            val nextW = (startTextMaxW + (dx * 2f) / (cw * startScale)).coerceIn(0.18f, 0.98f)
+                                                            val nowMs = android.os.SystemClock.uptimeMillis()
+                                                            if (nowMs - lastEmitMs >= 28L) {
+                                                                lastEmitMs = nowMs
+                                                                onTextWidthChange(nextW)
+                                                            }
+                                                        } else {
+                                                            isCornerOrUniformScale = true
+                                                            lastScaleFactor = (kotlin.math.abs(curLx) / startLocalAbsX).coerceIn(0.25f, 4.5f)
+                                                            onCornerScaleChange(lastScaleFactor, "Scale ${String.format(java.util.Locale.US, "%.2f", startScale * lastScaleFactor)}×")
+                                                        }
+                                                    }
+                                                    is com.example.domain.model.ImageOverlayLayer -> {
+                                                        val dx = kotlin.math.abs(curLx) - startLocalAbsX
+                                                        val nextW = (startOverlayW + (dx * 2f) / (cw * startScale)).coerceIn(0.10f, 1.45f)
+                                                        val nowMs = android.os.SystemClock.uptimeMillis()
+                                                        if (nowMs - lastEmitMs >= 24L) {
+                                                            lastEmitMs = nowMs
+                                                            onOverlayWidthChange(nextW)
+                                                        }
+                                                    }
+                                                    is com.example.domain.model.ShapeLayer -> {
+                                                        val dx = kotlin.math.abs(curLx) - startLocalAbsX
+                                                        val nextW = (startShapeW + (dx * 2f) / (cw * startScale)).coerceIn(0.10f, 0.98f)
+                                                        val nowMs = android.os.SystemClock.uptimeMillis()
+                                                        if (nowMs - lastEmitMs >= 24L) {
+                                                            lastEmitMs = nowMs
+                                                            onShapeSizeChange(nextW, startShapeH)
+                                                        }
+                                                    }
+                                                    else -> {
+                                                        isCornerOrUniformScale = true
+                                                        lastScaleFactor = (kotlin.math.abs(curLx) / startLocalAbsX).coerceIn(0.25f, 4.5f)
+                                                        onCornerScaleChange(lastScaleFactor, "Scale ${String.format(java.util.Locale.US, "%.2f", startScale * lastScaleFactor)}×")
+                                                    }
+                                                }
+                                            }
+                                            ResizeHandleKind.EDGE_TOP, ResizeHandleKind.EDGE_BOTTOM -> {
+                                                if (startLayer is com.example.domain.model.ShapeLayer) {
+                                                    val dy = kotlin.math.abs(curLy) - startLocalAbsY
+                                                    val nextH = (startShapeH + (dy * 2f) / (ch * startScale)).coerceIn(0.06f, 0.92f)
+                                                    val nowMs = android.os.SystemClock.uptimeMillis()
+                                                    if (nowMs - lastEmitMs >= 24L) {
+                                                        lastEmitMs = nowMs
+                                                        onShapeSizeChange(startShapeW, nextH)
+                                                    }
+                                                } else {
+                                                    isCornerOrUniformScale = true
+                                                    lastScaleFactor = (kotlin.math.abs(curLy) / startLocalAbsY).coerceIn(0.25f, 4.5f)
+                                                    val previewScale = startScale * lastScaleFactor
+                                                    val label = if (startLayer is com.example.domain.model.TextLayer) {
+                                                        "Text ${(startLayer.fontSizePx * previewScale).roundToInt()}px • ${String.format(java.util.Locale.US, "%.2f", previewScale)}×"
+                                                    } else {
+                                                        "Scale ${String.format(java.util.Locale.US, "%.2f", previewScale)}×"
+                                                    }
+                                                    onCornerScaleChange(lastScaleFactor, label)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } finally {
+                                    if (isCornerOrUniformScale) {
+                                        onCornerScaleEnd(lastScaleFactor)
+                                    } else {
+                                        onEdgeDragEnd()
+                                    }
+                                }
+                            }
+                        }
+                    } else Modifier
+                )
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawContext.canvas.save()
+                drawContext.canvas.translate(cx, cy)
+                drawContext.canvas.rotate(rotDeg)
+
+                val boxColor = if (isLocked) Color(0xFFFFD43B).copy(alpha = 0.7f) else ElectricCyan
+                val tl = Offset(-halfW, -halfH)
+                val rectSz = Size(halfW * 2f, halfH * 2f)
+                val cr = androidx.compose.ui.geometry.CornerRadius(6f * invZoom, 6f * invZoom)
+
+                // Dark outer halo ensures selection box pops cleanly over white OR black memes
+                drawRoundRect(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    topLeft = tl,
+                    size = rectSz,
+                    cornerRadius = cr,
+                    style = Stroke(width = strokeW * 2.1f)
+                )
+                drawRoundRect(
+                    color = boxColor,
+                    topLeft = tl,
+                    size = rectSz,
+                    cornerRadius = cr,
+                    style = Stroke(
+                        width = strokeW,
+                        pathEffect = if (isLocked) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f * invZoom, 8f * invZoom)) else null
+                    )
+                )
+
+                if (!isLocked) {
+                    // 4 crisp corner scale dots
+                    listOf(
+                        Offset(-halfW, -halfH),
+                        Offset(halfW, -halfH),
+                        Offset(-halfW, halfH),
+                        Offset(halfW, halfH)
+                    ).forEach { pt ->
+                        drawCircle(Color.Black.copy(alpha = 0.5f), radius = cornerR + 2f * invZoom, center = pt)
+                        drawCircle(Color.White, radius = cornerR, center = pt)
+                        drawCircle(ElectricCyan, radius = cornerR, center = pt, style = Stroke(width = strokeW * 1.15f))
+                    }
+
+                    // Left & Right side edge pill handles (extend width for text/images/shapes)
+                    listOf(-halfW, halfW).forEach { ex ->
+                        val pillTL = Offset(ex - edgePillThick / 2f, -edgePillLen / 2f)
+                        val pillSz = Size(edgePillThick, edgePillLen)
+                        val pr = androidx.compose.ui.geometry.CornerRadius(edgePillThick / 2f, edgePillThick / 2f)
+                        drawRoundRect(Color.Black.copy(alpha = 0.48f), topLeft = Offset(pillTL.x - 1.5f * invZoom, pillTL.y - 1.5f * invZoom), size = Size(pillSz.width + 3f * invZoom, pillSz.height + 3f * invZoom), cornerRadius = pr)
+                        drawRoundRect(Color.White, topLeft = pillTL, size = pillSz, cornerRadius = pr)
+                        drawRoundRect(ElectricCyan, topLeft = pillTL, size = pillSz, cornerRadius = pr, style = Stroke(width = strokeW * 0.9f))
+                    }
+
+                    // Top & Bottom edge pill handles (extend height for shapes, scale size for text/images)
+                    listOf(-halfH, halfH).forEach { ey ->
+                        val pillTL = Offset(-edgePillLen / 2f, ey - edgePillThick / 2f)
+                        val pillSz = Size(edgePillLen, edgePillThick)
+                        val pr = androidx.compose.ui.geometry.CornerRadius(edgePillThick / 2f, edgePillThick / 2f)
+                        drawRoundRect(Color.Black.copy(alpha = 0.48f), topLeft = Offset(pillTL.x - 1.5f * invZoom, pillTL.y - 1.5f * invZoom), size = Size(pillSz.width + 3f * invZoom, pillSz.height + 3f * invZoom), cornerRadius = pr)
+                        drawRoundRect(Color.White, topLeft = pillTL, size = pillSz, cornerRadius = pr)
+                        drawRoundRect(ElectricCyan, topLeft = pillTL, size = pillSz, cornerRadius = pr, style = Stroke(width = strokeW * 0.9f))
+                    }
+                }
+                drawContext.canvas.restore()
+            }
+        }
     }
 }
 

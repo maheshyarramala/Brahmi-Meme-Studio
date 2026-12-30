@@ -246,14 +246,25 @@ fun CollageScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("collage_back")) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text(
-                    doc.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
-                )
+                ) {
+                    Text(
+                        doc.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (state.isSaved) "Saved ✓" else "Saving...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isSaved) com.example.ui.theme.StudioEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("collage_saved_badge")
+                    )
+                }
                 IconButton(onClick = { StudioHaptics.tick(hapticView); viewModel.undo() }, enabled = state.canUndo) {
                     Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
                 }
@@ -579,10 +590,15 @@ fun CollageScreen(
                 }
             }
 
+            val hintVisible = (doc.isFreestyle && !scrapbookHintDismissed) ||
+                (!doc.isFreestyle && state.selectedCellIndex != null && !gridHintDismissed)
             StudioStatusPill(
                 message = state.statusMessage,
                 onDismiss = { viewModel.clearStatus() },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = if (hintVisible) 40.dp else 6.dp)
             )
         }
 
@@ -1208,11 +1224,22 @@ fun CollageScreen(
                                             listOf(Color(colors.first.toInt()), Color(colors.second.toInt()))
                                         )
                                     }
-                                    val textCol = if (label == "White" || label == "Comic") Color(0xFF111520) else Color.White
+                                    val cInt = colors.first.toInt()
+                                    val lum = 0.299 * ((cInt shr 16) and 0xFF) +
+                                        0.587 * ((cInt shr 8) and 0xFF) +
+                                        0.114 * (cInt and 0xFF)
+                                    val textCol = if (lum > 150.0) Color(0xFF111520) else Color.White
+                                    val isSelected = doc.backgroundStyle == st &&
+                                        (doc.backgroundColorHex and 0x00FFFFFFL) == (colors.first and 0x00FFFFFFL) &&
+                                        (st == BackgroundStyle.SOLID ||
+                                            (doc.backgroundEndColorHex and 0x00FFFFFFL) == (colors.second and 0x00FFFFFFL))
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = Color.Transparent,
-                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                                        border = BorderStroke(
+                                            width = if (isSelected) 2.5.dp else 1.dp,
+                                            color = if (isSelected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outlineVariant
+                                        ),
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
                                             .clickable {

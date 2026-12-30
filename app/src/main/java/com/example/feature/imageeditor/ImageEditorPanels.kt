@@ -41,7 +41,9 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.FormatAlignCenter
 import androidx.compose.material.icons.rounded.Image
@@ -153,7 +156,7 @@ internal fun TextToolPanel(
     var dialogueLang by remember { mutableStateOf("TE") }
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 FilterChip(selected = false, onClick = { viewModel.addTextLayer("TOP TEXT", y = 0.14f) }, label = { Text("+ Top") })
                 FilterChip(selected = false, onClick = { viewModel.addTextLayer("BOTTOM TEXT", y = 0.86f) }, label = { Text("+ Bottom") })
                 FilterChip(selected = false, onClick = { viewModel.addTextLayer("Caption", y = 0.5f) }, label = { Text("+ Free Text") })
@@ -224,6 +227,12 @@ internal fun TextToolPanel(
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth().testTag("img_text_input")
+                )
+                Text(
+                    "Drag corners to resize • side edges to extend width",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
             // Tap-a-word inline two-tone highlighter strip
@@ -365,7 +374,7 @@ internal fun TextToolPanel(
             if (!showAdvancedFx) {
                 item {
                     Text("Font Family", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    FadingChipRow(spacing = 6.dp) {
                         fonts.forEach { f ->
                             FilterChip(
                                 selected = textLayer.fontId == f.id,
@@ -408,7 +417,7 @@ internal fun TextToolPanel(
                     )
                 }
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                    FadingChipRow(spacing = 8.dp) {
                         FilterChip(selected = textLayer.isAllCaps, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isAllCaps = !it.isAllCaps) } }, label = { Text("CAPS") })
                         FilterChip(selected = textLayer.isItalic, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isItalic = !it.isItalic) } }, label = { Text("Italic") })
                         FilterChip(selected = textLayer.gradientEnabled, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(gradientEnabled = !it.gradientEnabled) } }, label = { Text("Gradient") })
@@ -871,19 +880,34 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
     val showColors = state.activeBrushStyle != BrushStyle.ERASER &&
         state.activeBrushStyle != BrushStyle.CENSOR_MOSAIC &&
         state.activeBrushStyle != BrushStyle.CENSOR_BLUR &&
-        state.activeBrushStyle != BrushStyle.CENSOR_REDACT
+        state.activeBrushStyle != BrushStyle.CENSOR_REDACT &&
+        state.activeBrushStyle != BrushStyle.SPOT_HEAL
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
+            val isEraserActive = !state.isEyedropperActive && state.activeBrushStyle == BrushStyle.ERASER
+            val isHealActive = !state.isEyedropperActive && state.activeBrushStyle == BrushStyle.SPOT_HEAL
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    if (state.isEyedropperActive) "Eyedropper: Tap canvas to sample color"
-                    else "Draw on canvas • $strokeCount ${if (strokeCount == 1) "stroke" else "strokes"}",
+                    when {
+                        state.isEyedropperActive -> "Eyedropper: Tap canvas to sample color"
+                        isEraserActive && strokeCount == 0 -> "No ink strokes yet • Use Cutout/BG for photos"
+                        isEraserActive -> "Eraser active • Rub over ink to erase ($strokeCount)"
+                        isHealActive -> "Spot Heal • Paint over dots or logos"
+                        else -> "Draw on canvas • 2 fingers zoom ($strokeCount)"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = when {
+                        isEraserActive -> StudioCoral
+                        isHealActive -> ElectricCyan
+                        else -> MaterialTheme.colorScheme.secondary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 val previewSize = (state.activeBrushWidth * 420f).coerceIn(8f, 34f).dp
                 Box(
@@ -892,6 +916,7 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                 ) {
                     val dotColor = when (state.activeBrushStyle) {
                         BrushStyle.ERASER -> Color.White.copy(alpha = 0.25f)
+                        BrushStyle.SPOT_HEAL -> ElectricCyan.copy(alpha = 0.35f)
                         BrushStyle.CENSOR_MOSAIC -> Color(0xFF7B87A8)
                         BrushStyle.CENSOR_BLUR -> Color(0xFF9FB8D6).copy(alpha = 0.65f)
                         BrushStyle.CENSOR_REDACT -> Color(0xFF0C0E14)
@@ -908,7 +933,8 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                             .background(dotColor)
                             .then(
                                 when (state.activeBrushStyle) {
-                                    BrushStyle.ERASER -> Modifier.border(1.5.dp, Color.White, CircleShape)
+                                    BrushStyle.ERASER -> Modifier.border(1.5.dp, StudioCoral, CircleShape)
+                                    BrushStyle.SPOT_HEAL -> Modifier.border(1.5.dp, ElectricCyan, CircleShape)
                                     BrushStyle.NEON_GLOW -> Modifier.border(3.dp, Color(state.activeBrushColorHex).copy(alpha = 0.85f), CircleShape)
                                     BrushStyle.RECTANGLE -> Modifier.border(2.dp, Color(state.activeBrushColorHex).copy(alpha = state.activeBrushOpacity), previewShape)
                                     else -> Modifier
@@ -917,46 +943,77 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                BrushStyle.entries.forEach { style ->
-                    FilterChip(
-                        selected = !state.isEyedropperActive && state.activeBrushStyle == style,
-                        onClick = { viewModel.setBrushStyle(style) },
-                        leadingIcon = if (style == BrushStyle.ERASER) {
-                            { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        } else null,
-                        label = { Text(style.label) },
-                        modifier = Modifier.testTag("draw_brush_${style.name.lowercase()}")
-                    )
-                }
+            // Pinned always-visible action row so Eraser, Pick, Undo, Redo, and Clear never hide off-screen
+            val pinnedActionScroll = rememberScrollState()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScrollFade(pinnedActionScroll, MaterialTheme.colorScheme.surface)
+                    .horizontalScroll(pinnedActionScroll)
+            ) {
+                FilterChip(
+                    selected = isEraserActive,
+                    onClick = {
+                        viewModel.setBrushStyle(if (isEraserActive) BrushStyle.PEN else BrushStyle.ERASER)
+                    },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.AutoFixHigh,
+                            contentDescription = "Erase ink strokes",
+                            tint = if (isEraserActive) StudioCoral else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("Eraser", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("draw_brush_eraser")
+                )
                 FilterChip(
                     selected = state.isEyedropperActive,
                     onClick = { viewModel.setEyedropperActive(!state.isEyedropperActive) },
                     leadingIcon = { Icon(Icons.Rounded.Colorize, contentDescription = "Eyedropper", modifier = Modifier.size(16.dp)) },
-                    label = { Text("Pick") },
+                    label = { Text("Pick", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("draw_eyedropper_btn")
                 )
                 FilterChip(
                     selected = false,
                     enabled = strokeCount > 0,
                     onClick = { viewModel.undoLastStroke() },
-                    label = { Text("Undo") },
+                    label = { Text("Undo", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("draw_undo_btn")
                 )
                 FilterChip(
                     selected = false,
                     enabled = state.canRedo,
                     onClick = { viewModel.redo() },
-                    label = { Text("Redo") },
+                    label = { Text("Redo", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("draw_redo_btn")
                 )
                 FilterChip(
                     selected = false,
                     enabled = strokeCount > 0,
                     onClick = { viewModel.clearDrawing() },
-                    label = { Text("Clear") },
+                    label = { Text("Clear", maxLines = 1, softWrap = false) },
                     modifier = Modifier.testTag("draw_clear_btn")
                 )
+            }
+            val brushScroll = rememberScrollState()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScrollFade(brushScroll, MaterialTheme.colorScheme.surface)
+                    .horizontalScroll(brushScroll)
+            ) {
+                BrushStyle.entries.filter { it != BrushStyle.ERASER }.forEach { style ->
+                    FilterChip(
+                        selected = !state.isEyedropperActive && state.activeBrushStyle == style,
+                        onClick = { viewModel.setBrushStyle(style) },
+                        label = { Text(style.label, maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("draw_brush_${style.name.lowercase()}")
+                    )
+                }
             }
         }
         if (showColors) {
@@ -983,6 +1040,7 @@ internal fun DrawToolPanel(state: ImageEditorUiState, viewModel: ImageEditorView
                             BrushStyle.CENSOR_BLUR -> "Blur Width: ${(state.activeBrushWidth * 1000).toInt()}"
                             BrushStyle.CENSOR_REDACT -> "Bar Padding: ${(state.activeBrushWidth * 1000).toInt()}"
                             BrushStyle.ERASER -> "Eraser Size: ${(state.activeBrushWidth * 1000).toInt()}"
+                            BrushStyle.SPOT_HEAL -> "Heal Size: ${(state.activeBrushWidth * 1000).toInt()}"
                             else -> "Size: ${(state.activeBrushWidth * 1000).toInt()}"
                         },
                         style = MaterialTheme.typography.labelSmall
@@ -1031,7 +1089,7 @@ internal fun ShapeToolPanel(
         item {
             Text("One-Tap Comic Bubbles", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 com.example.data.local.BubblePresetCatalog.comicBubbles.forEach { preset ->
                     BubblePresetCard(
                         preset = preset,
@@ -1044,7 +1102,7 @@ internal fun ShapeToolPanel(
         item {
             Text("Quick Callout Badges (1-Tap)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 com.example.data.local.BubblePresetCatalog.quickCallouts.forEach { preset ->
                     BubblePresetCard(
                         preset = preset,
@@ -1057,7 +1115,7 @@ internal fun ShapeToolPanel(
         item {
             Text("Quick Reaction Stamps", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 reactionStamps.forEach { stamp ->
                     val bgColor = Color(stamp.primaryColorHex.toInt())
                     val fgColor = Color(stamp.secondaryColorHex.toInt())
@@ -1088,7 +1146,7 @@ internal fun ShapeToolPanel(
         }
         item {
             Text("Add Speech Bubbles, Arrows & Callout Shapes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 ShapeKind.entries.forEach { kind ->
                     FilterChip(
                         selected = selShape?.kind == kind,
@@ -1111,7 +1169,7 @@ internal fun ShapeToolPanel(
                     modifier = Modifier.fillMaxWidth().testTag("shape_label_input")
                 )
                 Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FadingChipRow(spacing = 6.dp) {
                     FilterChip(
                         selected = false,
                         onClick = { viewModel.copySelectedShapeStyle() },
@@ -1132,7 +1190,7 @@ internal fun ShapeToolPanel(
             }
             item {
                 Text("Restyle Selected (keeps text)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FadingChipRow(spacing = 6.dp) {
                     com.example.data.local.BubblePresetCatalog.comicBubbles.forEach { preset ->
                         FilterChip(
                             selected = selShape.kind == preset.kind && selShape.fillColorHex == preset.fillColorHex,
@@ -1200,7 +1258,7 @@ internal fun ShapeToolPanel(
                     )
                     if (fonts.isNotEmpty()) {
                         Text("Bubble Font", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        FadingChipRow(spacing = 6.dp) {
                             fonts.forEach { f ->
                                 FilterChip(
                                     selected = selShape.labelFontId == f.id,
@@ -1589,7 +1647,7 @@ internal fun PhotoToolPanel(
                                     model = item.file,
                                     contentDescription = item.name,
                                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1F2533))
+                                    modifier = Modifier.size(34.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest)
                                 )
                                 Text(item.name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -1599,7 +1657,7 @@ internal fun PhotoToolPanel(
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 val hasBasePhoto = !state.document.baseImagePath.isNullOrBlank() || !state.document.baseDrawableName.isNullOrBlank()
                 val cropChipLabel = when {
                     state.isCropModeActive -> "Cropping..."
@@ -1613,20 +1671,70 @@ internal fun PhotoToolPanel(
                     label = { Text(cropChipLabel) },
                     modifier = Modifier.testTag("photo_crop_frame_btn")
                 )
+                if (hasBasePhoto) {
+                    FilterChip(
+                        selected = adj.blurFillBackground,
+                        onClick = {
+                            viewModel.beginGestureUndo()
+                            viewModel.updateAdjustments { it.copy(blurFillBackground = !it.blurFillBackground) }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.BlurOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Blur-Fill", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("photo_blur_fill_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            viewModel.clearBasePhotoToColor(
+                                style = state.document.backgroundStyle,
+                                startHex = state.document.backgroundColorHex,
+                                endHex = state.document.backgroundEndColorHex
+                            )
+                            viewModel.selectTool("CANVAS")
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = StudioCoral, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Empty Color", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("photo_empty_bg_btn")
+                    )
+                }
                 FilterChip(selected = false, onClick = { viewModel.rotateBase90() }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = null, modifier = Modifier.size(16.dp)) }, label = { Text("Rotate 90°") })
                 FilterChip(selected = false, onClick = { viewModel.flipBaseHorizontal() }, leadingIcon = { Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp)) }, label = { Text("Flip H") })
                 FilterChip(selected = false, onClick = { viewModel.flipBaseVertical() }, label = { Text("Flip V") })
                 FilterChip(selected = false, onClick = { viewModel.resetCrop(); viewModel.setCropModeActive(false) }, label = { Text("Reset Crop") })
             }
+            if (adj.blurFillBackground) {
+                Spacer(Modifier.height(4.dp))
+                Text("Blur-Fill Strength: ${(adj.blurFillStrength * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                UndoableSlider(
+                    value = adj.blurFillStrength,
+                    onValueChange = { v -> viewModel.updateAdjustments { it.copy(blurFillStrength = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0.15f..1f,
+                    defaultValue = 0.65f,
+                    resetTestTag = "photo_reset_blur_fill"
+                )
+            }
         }
         item {
-            Text("Quick Crop & Shape Cutout", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                CropMaskShape.entries.forEach { shape ->
+            Text("Frame Shape", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            val frameShapes = remember {
+                listOf(
+                    CropMaskShape.NONE to "Rect",
+                    CropMaskShape.CIRCLE to "Circle",
+                    CropMaskShape.ROUNDED to "Rounded"
+                )
+            }
+            FadingChipRow(spacing = 6.dp) {
+                frameShapes.forEach { (shape, label) ->
+                    val isSel = if (shape == CropMaskShape.NONE) {
+                        adj.cropMaskShape != CropMaskShape.CIRCLE && adj.cropMaskShape != CropMaskShape.ROUNDED
+                    } else {
+                        adj.cropMaskShape == shape
+                    }
                     FilterChip(
-                        selected = adj.cropMaskShape == shape,
+                        selected = isSel,
                         onClick = { viewModel.applyCropPreset(shape) },
-                        label = { Text(shape.label) },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("crop_preset_${shape.name.lowercase()}")
                     )
                 }
@@ -1643,10 +1751,16 @@ internal fun PhotoToolPanel(
                     selOverlay.borderWidthPx > 0.5f || selOverlay.outlineWidthPx > 0.5f ||
                     selOverlay.opacity < 0.99f ||
                     selOverlay.maskShape != OverlayMaskShape.ROUNDED_RECT || selOverlay.shadowEnabled
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("Selected Overlay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FilterChip(
+                    Text("Drag corners or edges", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                FadingChipRow(spacing = 6.dp) {
+                    FilterChip(
                             selected = selOverlay.flipHorizontal,
                             onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(flipHorizontal = !it.flipHorizontal) } },
                             label = { Text("Flip H", maxLines = 1, softWrap = false) },
@@ -1700,9 +1814,78 @@ internal fun PhotoToolPanel(
                             modifier = Modifier.testTag("overlay_reset_btn")
                         )
                         }
-                    }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                Spacer(Modifier.height(4.dp))
+                FadingChipRow(spacing = 6.dp) {
+                    FilterChip(
+                        selected = state.isOverlayEraseMode,
+                        onClick = { viewModel.setOverlayEraseMode(!state.isOverlayEraseMode) },
+                        leadingIcon = { Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, tint = if (state.isOverlayEraseMode) StudioCoral else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp)) },
+                        label = { Text(if (state.isOverlayEraseMode) "Done Erase" else "Erase Edges", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("photo_overlay_erase_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.centerSelectedLayerBoth() },
+                        leadingIcon = { Icon(Icons.Rounded.CenterFocusStrong, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Center", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("photo_overlay_center_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.fitSelectedOverlayWidth() },
+                        leadingIcon = { Icon(Icons.Rounded.FitScreen, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Fit W", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("photo_overlay_fit_w_btn")
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { viewModel.resetSelectedOverlayTransform() },
+                        leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Reset Pos", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("photo_overlay_reset_pos_btn")
+                    )
+                }
+                if (state.isOverlayEraseMode) {
+                    Spacer(Modifier.height(4.dp))
+                    FadingChipRow(spacing = 6.dp) {
+                        FilterChip(
+                            selected = !state.overlayEraseIsRestore,
+                            onClick = { viewModel.setOverlayEraseIsRestore(false) },
+                            label = { Text("Erase", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("overlay_erase_mode_erase")
+                        )
+                        FilterChip(
+                            selected = state.overlayEraseIsRestore,
+                            onClick = { viewModel.setOverlayEraseIsRestore(true) },
+                            label = { Text("Restore", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("overlay_erase_mode_restore")
+                        )
+                        FilterChip(
+                            selected = false,
+                            enabled = selOverlay.eraseStrokes.isNotEmpty(),
+                            onClick = { viewModel.undoOverlayEraseStroke(selOverlay.id) },
+                            label = { Text("Undo", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("overlay_erase_undo")
+                        )
+                        FilterChip(
+                            selected = false,
+                            enabled = selOverlay.eraseStrokes.isNotEmpty(),
+                            onClick = { viewModel.clearOverlayEraseStrokes(selOverlay.id) },
+                            label = { Text("Clear", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("overlay_erase_clear")
+                        )
+                    }
+                    Text("Brush Size: ${(state.overlayEraseWidth * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
+                    UndoableSlider(
+                        value = state.overlayEraseWidth,
+                        onValueChange = { viewModel.setOverlayEraseWidth(it) },
+                        onGestureStart = {},
+                        valueRange = 0.02f..0.25f,
+                        defaultValue = 0.08f
+                    )
+                }
+                FadingChipRow(spacing = 6.dp) {
                     BlendModeOption.entries.forEach { mode ->
                         FilterChip(
                             selected = selOverlay.blendMode == mode,
@@ -1715,7 +1898,7 @@ internal fun PhotoToolPanel(
             }
             item {
                 Text("Shape Mask", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FadingChipRow(spacing = 6.dp) {
                     OverlayMaskShape.entries.forEach { shape ->
                         FilterChip(
                             selected = selOverlay.maskShape == shape,
@@ -1767,7 +1950,7 @@ internal fun PhotoToolPanel(
             }
             item {
                 Text("Cutout Sticker Outline: ${selOverlay.outlineWidthPx.toInt()}px", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FadingChipRow(spacing = 6.dp) {
                     FilterChip(
                         selected = selOverlay.outlineWidthPx < 0.5f,
                         onClick = { viewModel.updateSelectedImageOverlay(recordUndo = true) { it.copy(outlineWidthPx = 0f) } },
@@ -1860,7 +2043,7 @@ internal fun PhotoToolPanel(
             }
             item {
                 Text("Overlay Filter Preset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                FadingChipRow(spacing = 6.dp) {
                     ImageFilterPreset.entries.forEach { preset ->
                         FilterChip(
                             selected = selOverlay.filterPreset == preset,
@@ -1962,6 +2145,12 @@ internal fun AdjustToolPanel(
     viewModel: ImageEditorViewModel,
     filterThumbnails: Map<ImageFilterPreset, ImageBitmap> = emptyMap()
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lookFile = remember(context) { com.example.core.rendering.LookPresetStore.presetFile(context.filesDir) }
+    var userLooks by remember(lookFile) { mutableStateOf(com.example.core.rendering.LookPresetStore.loadUserPresets(lookFile)) }
+    var showSaveLookDialog by remember { mutableStateOf(false) }
+    var newLookName by remember { mutableStateOf("") }
+
     val adj = state.document.baseAdjustments
     val isModified = adj.filterPreset != ImageFilterPreset.NONE ||
         adj.filterStrength < 0.99f ||
@@ -1969,45 +2158,59 @@ internal fun AdjustToolPanel(
         adj.warmth != 0f || adj.tint != 0f || adj.highlights != 0f || adj.shadows != 0f ||
         adj.sharpen > 0.01f || adj.fade > 0.01f ||
         adj.vignette > 0.01f || adj.grain > 0.01f ||
-        adj.blurRadius > 0.1f || adj.scrimMode != GradientScrimMode.NONE
+        adj.blurRadius > 0.1f || adj.scrimMode != GradientScrimMode.NONE ||
+        kotlin.math.abs(adj.straightenAngleDeg) > 0.1f ||
+        adj.duotoneEnabled || adj.colorPopEnabled
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Live Filters", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-                if (isModified) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
                         selected = false,
-                        onClick = {
-                            viewModel.beginGestureUndo()
-                            viewModel.updateAdjustments {
-                                it.copy(
-                                    filterPreset = ImageFilterPreset.NONE,
-                                    filterStrength = 1f,
-                                    brightness = 0f,
-                                    contrast = 1f,
-                                    saturation = 1f,
-                                    warmth = 0f,
-                                    tint = 0f,
-                                    highlights = 0f,
-                                    shadows = 0f,
-                                    sharpen = 0f,
-                                    fade = 0f,
-                                    vignette = 0f,
-                                    grain = 0f,
-                                    blurRadius = 0f,
-                                    scrimMode = GradientScrimMode.NONE,
-                                    scrimIntensity = 0.65f,
-                                    scrimColorHex = 0xFF000000L
-                                )
-                            }
-                        },
-                        label = { Text("Reset All") },
-                        modifier = Modifier.testTag("adjust_reset_all_btn")
+                        onClick = { viewModel.autoEnhanceBasePhoto() },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = ElectricCyan, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Auto Enhance", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("adjust_auto_enhance_btn")
                     )
+                    if (isModified) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                viewModel.beginGestureUndo()
+                                viewModel.updateAdjustments {
+                                    it.copy(
+                                        filterPreset = ImageFilterPreset.NONE,
+                                        filterStrength = 1f,
+                                        brightness = 0f,
+                                        contrast = 1f,
+                                        saturation = 1f,
+                                        warmth = 0f,
+                                        tint = 0f,
+                                        highlights = 0f,
+                                        shadows = 0f,
+                                        sharpen = 0f,
+                                        fade = 0f,
+                                        vignette = 0f,
+                                        grain = 0f,
+                                        blurRadius = 0f,
+                                        scrimMode = GradientScrimMode.NONE,
+                                        scrimIntensity = 0.65f,
+                                        scrimColorHex = 0xFF000000L,
+                                        straightenAngleDeg = 0f,
+                                        duotoneEnabled = false,
+                                        colorPopEnabled = false
+                                    )
+                                }
+                            },
+                            label = { Text("Reset All", maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("adjust_reset_all_btn")
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 ImageFilterPreset.entries.forEach { preset ->
                     val isSelected = adj.filterPreset == preset
                     val thumb = filterThumbnails[preset]
@@ -2089,7 +2292,7 @@ internal fun AdjustToolPanel(
         }
         item {
             Text("Quick Meme Looks (1-Tap)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 6.dp) {
                 FilterChip(
                     selected = false,
                     onClick = {
@@ -2173,7 +2376,7 @@ internal fun AdjustToolPanel(
         }
         item {
             Text("Gradient Fade Scrim (Readability)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 6.dp) {
                 GradientScrimMode.entries.forEach { mode ->
                     FilterChip(
                         selected = adj.scrimMode == mode,
@@ -2211,6 +2414,153 @@ internal fun AdjustToolPanel(
                 )
             }
         }
+        item {
+            Text("Straighten: ${String.format("%.1f", adj.straightenAngleDeg)}°", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            UndoableSlider(
+                value = adj.straightenAngleDeg,
+                onValueChange = { v -> viewModel.updateAdjustments { it.copy(straightenAngleDeg = v) } },
+                onGestureStart = { viewModel.beginGestureUndo() },
+                valueRange = -45f..45f,
+                defaultValue = 0f,
+                resetEpsilon = 0.1f,
+                resetTestTag = "adjust_reset_straighten"
+            )
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("My Saved Looks", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        newLookName = ""
+                        showSaveLookDialog = true
+                    },
+                    leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Save Look", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_save_look_btn")
+                )
+            }
+            if (userLooks.isNotEmpty()) {
+                FadingChipRow(spacing = 6.dp) {
+                    userLooks.forEach { look ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { viewModel.applyLookPreset(look) },
+                            trailingIcon = {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clickable {
+                                            val next = userLooks.filterNot { it.id == look.id }
+                                            userLooks = next
+                                            com.example.core.rendering.LookPresetStore.saveUserPresets(lookFile, next)
+                                        }
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Delete look", modifier = Modifier.size(16.dp))
+                                }
+                            },
+                            label = { Text(look.name, maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("adjust_my_look_${look.id}")
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Text("Creative Color (Duotone & Color Pop)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            FadingChipRow(spacing = 6.dp) {
+                FilterChip(
+                    selected = adj.duotoneEnabled,
+                    onClick = {
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments { it.copy(duotoneEnabled = !it.duotoneEnabled) }
+                    },
+                    label = { Text("Duotone", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_duotone_toggle")
+                )
+                FilterChip(
+                    selected = adj.colorPopEnabled,
+                    onClick = {
+                        viewModel.beginGestureUndo()
+                        viewModel.updateAdjustments { it.copy(colorPopEnabled = !it.colorPopEnabled) }
+                    },
+                    label = { Text("Color Pop", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("adjust_color_pop_toggle")
+                )
+            }
+            if (adj.duotoneEnabled) {
+                val pairs = remember {
+                    listOf(
+                        Triple("Gold", 0xFF1A0933L, 0xFFFFD43BL),
+                        Triple("Cyber", 0xFF0A1026L, 0xFF00D2FFL),
+                        Triple("Crimson", 0xFF14070BL, 0xFFFF3B5CL),
+                        Triple("Mint", 0xFF0B252CL, 0xFF00E5A0L),
+                        Triple("Sunset", 0xFF2B1055L, 0xFFFF8E53L)
+                    )
+                }
+                FadingChipRow(spacing = 6.dp) {
+                    pairs.forEach { (label, darkHex, lightHex) ->
+                        val isSel = adj.duotoneDarkHex == darkHex && adj.duotoneLightHex == lightHex
+                        FilterChip(
+                            selected = isSel,
+                            onClick = {
+                                viewModel.beginGestureUndo()
+                                viewModel.updateAdjustments { it.copy(duotoneEnabled = true, duotoneDarkHex = darkHex, duotoneLightHex = lightHex) }
+                            },
+                            label = { Text(label, maxLines = 1, softWrap = false) }
+                        )
+                    }
+                }
+            }
+            if (adj.colorPopEnabled) {
+                Text("Keep Hue: ${adj.colorPopHueDeg.toInt()}°", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(
+                    value = adj.colorPopHueDeg,
+                    onValueChange = { v -> viewModel.updateAdjustments { it.copy(colorPopHueDeg = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..360f,
+                    defaultValue = 0f
+                )
+                Text("Hue Tolerance: ±${adj.colorPopToleranceDeg.toInt()}°", style = MaterialTheme.typography.labelSmall)
+                UndoableSlider(
+                    value = adj.colorPopToleranceDeg,
+                    onValueChange = { v -> viewModel.updateAdjustments { it.copy(colorPopToleranceDeg = v) } },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 10f..90f,
+                    defaultValue = 32f
+                )
+            }
+        }
+    }
+    if (showSaveLookDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveLookDialog = false },
+            title = { Text("Save Custom Look") },
+            text = {
+                OutlinedTextField(
+                    value = newLookName,
+                    onValueChange = { newLookName = it.take(20) },
+                    label = { Text("Look name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val preset = com.example.core.rendering.LookPreset.fromAdjustments(newLookName, adj)
+                        val next = userLooks + preset
+                        userLooks = next
+                        com.example.core.rendering.LookPresetStore.saveUserPresets(lookFile, next)
+                        showSaveLookDialog = false
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveLookDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -2302,7 +2652,7 @@ internal fun CanvasToolPanel(
     LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item {
             Text("Canvas Aspect Ratio", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 CanvasPresets.all.forEach { preset ->
                     FilterChip(
                         selected = state.document.canvasPresetId == preset.id,
@@ -2314,7 +2664,7 @@ internal fun CanvasToolPanel(
         }
         item {
             Text("Composition Grid & Smart Snap", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 6.dp) {
                 com.example.core.rendering.CompositionGridMode.entries.forEach { mode ->
                     FilterChip(
                         selected = state.gridMode == mode,
@@ -2332,31 +2682,93 @@ internal fun CanvasToolPanel(
             }
         }
         item {
+            val hasBasePhoto = !state.document.baseImagePath.isNullOrBlank() ||
+                !state.document.baseDrawableName.isNullOrBlank() ||
+                state.document.basePanelSplitColors.isNotEmpty()
             val isGradient = state.document.backgroundStyle == BackgroundStyle.GRADIENT_LINEAR ||
                 state.document.backgroundStyle == BackgroundStyle.GRADIENT_RADIAL
-            Text("Background Style & Color", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            Text("Empty Color Background", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            if (hasBasePhoto) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, StudioCoral.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Photo is covering the background",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                viewModel.clearBasePhotoToColor(
+                                    style = state.document.backgroundStyle,
+                                    startHex = state.document.backgroundColorHex,
+                                    endHex = state.document.backgroundEndColorHex
+                                )
+                            },
+                            modifier = Modifier.testTag("canvas_remove_base_photo_btn")
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = StudioCoral, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Remove", color = StudioCoral, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+            FadingChipRow(spacing = 8.dp) {
                 BackgroundStyle.entries.forEach { style ->
                     val label = when (style) {
-                        BackgroundStyle.SOLID -> "Solid"
+                        BackgroundStyle.SOLID -> "Solid Color"
                         BackgroundStyle.GRADIENT_LINEAR -> "Linear"
                         BackgroundStyle.GRADIENT_RADIAL -> "Radial"
-                        BackgroundStyle.CHECKERBOARD -> "Checker"
+                        BackgroundStyle.CHECKERBOARD -> "Transparent"
                     }
                     FilterChip(
-                        selected = state.document.backgroundStyle == style,
-                        onClick = { viewModel.setBackground(style, state.document.backgroundColorHex, state.document.backgroundEndColorHex) },
-                        label = { Text(label) },
+                        selected = !hasBasePhoto && state.document.backgroundStyle == style,
+                        onClick = {
+                            if (hasBasePhoto) {
+                                viewModel.clearBasePhotoToColor(style, state.document.backgroundColorHex, state.document.backgroundEndColorHex)
+                            } else {
+                                viewModel.setBackground(style, state.document.backgroundColorHex, state.document.backgroundEndColorHex)
+                            }
+                        },
+                        label = { Text(label, maxLines = 1, softWrap = false) },
                         modifier = Modifier.testTag("canvas_bg_${style.name.lowercase()}")
+                    )
+                }
+                if (hasBasePhoto) {
+                    FilterChip(
+                        selected = state.document.baseAdjustments.blurFillBackground,
+                        onClick = {
+                            viewModel.beginGestureUndo()
+                            viewModel.updateAdjustments { it.copy(blurFillBackground = !it.blurFillBackground) }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.BlurOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        label = { Text("Blur-Fill", maxLines = 1, softWrap = false) },
+                        modifier = Modifier.testTag("canvas_bg_blur_fill")
                     )
                 }
             }
             if (state.document.backgroundStyle != BackgroundStyle.CHECKERBOARD) {
                 Spacer(Modifier.height(4.dp))
-                Text(if (isGradient) "Start Color" else "Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (isGradient) "Start Color" else "Background Color", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ColorSwatchRow(
                     selectedHex = state.document.backgroundColorHex,
-                    onSelect = { hex -> viewModel.setBackground(state.document.backgroundStyle, hex, state.document.backgroundEndColorHex) },
+                    onSelect = { hex ->
+                        if (hasBasePhoto) {
+                            viewModel.clearBasePhotoToColor(state.document.backgroundStyle, hex, state.document.backgroundEndColorHex)
+                        } else {
+                            viewModel.setBackground(state.document.backgroundStyle, hex, state.document.backgroundEndColorHex)
+                        }
+                    },
                     dotSize = 30,
                     recentColors = state.recentColors,
                     onRecordRecent = { viewModel.recordRecentColor(it) },
@@ -2388,7 +2800,13 @@ internal fun CanvasToolPanel(
                 }
                 ColorSwatchRow(
                     selectedHex = state.document.backgroundEndColorHex,
-                    onSelect = { hex -> viewModel.setBackground(state.document.backgroundStyle, state.document.backgroundColorHex, hex) },
+                    onSelect = { hex ->
+                        if (hasBasePhoto) {
+                            viewModel.clearBasePhotoToColor(state.document.backgroundStyle, state.document.backgroundColorHex, hex)
+                        } else {
+                            viewModel.setBackground(state.document.backgroundStyle, state.document.backgroundColorHex, hex)
+                        }
+                    },
                     dotSize = 30,
                     recentColors = state.recentColors,
                     onRecordRecent = { viewModel.recordRecentColor(it) },
@@ -2399,9 +2817,10 @@ internal fun CanvasToolPanel(
             Spacer(Modifier.height(6.dp))
             Text("Quick Studio Backgrounds (1-Tap)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 8.dp) {
                 canvasBackgroundPresets.forEach { bg ->
-                    val isSelected = state.document.backgroundStyle == bg.style &&
+                    val isSelected = !hasBasePhoto &&
+                        state.document.backgroundStyle == bg.style &&
                         (state.document.backgroundColorHex and 0x00FFFFFFL) == (bg.startHex and 0x00FFFFFFL) &&
                         (bg.style == BackgroundStyle.SOLID || (state.document.backgroundEndColorHex and 0x00FFFFFFL) == (bg.endHex and 0x00FFFFFFL))
                     val swatchBrush = if (bg.style == BackgroundStyle.SOLID) {
@@ -2420,7 +2839,13 @@ internal fun CanvasToolPanel(
                         ),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .clickable { viewModel.setBackground(bg.style, bg.startHex, bg.endHex) }
+                            .clickable {
+                                if (hasBasePhoto) {
+                                    viewModel.clearBasePhotoToColor(bg.style, bg.startHex, bg.endHex)
+                                } else {
+                                    viewModel.setBackground(bg.style, bg.startHex, bg.endHex)
+                                }
+                            }
                             .testTag("canvas_bg_preset_${bg.id}")
                     ) {
                         Box(
@@ -2445,7 +2870,7 @@ internal fun CanvasToolPanel(
             val doc = state.document
             val barActive = doc.headerBarHeightFraction > 0.005f
             Text("Classic Top Caption Bar & Outer Frame", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            FadingChipRow(spacing = 6.dp) {
                 FilterChip(
                     selected = !barActive,
                     onClick = { viewModel.applyClassicCaptionBar(null) },
@@ -2508,6 +2933,28 @@ internal fun CanvasToolPanel(
                 )
             }
         }
+        if (state.document.photoSlots.size >= 2 || state.document.basePanelSplitColors.size >= 2) {
+            item {
+                Text("Multi-Panel Gap: ${state.document.panelGapPx.toInt()}px", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                UndoableSlider(
+                    value = state.document.panelGapPx,
+                    onValueChange = { v -> viewModel.updatePanelStyle(gapPx = v) },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..36f,
+                    defaultValue = 0f,
+                    resetTestTag = "canvas_reset_panel_gap"
+                )
+                Text("Panel Corners: ${state.document.panelCornerRadiusPx.toInt()}px", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                UndoableSlider(
+                    value = state.document.panelCornerRadiusPx,
+                    onValueChange = { v -> viewModel.updatePanelStyle(cornerRadiusPx = v) },
+                    onGestureStart = { viewModel.beginGestureUndo() },
+                    valueRange = 0f..48f,
+                    defaultValue = 0f,
+                    resetTestTag = "canvas_reset_panel_corners"
+                )
+            }
+        }
         item {
             Button(
                 onClick = onRequestSaveTemplate,
@@ -2532,16 +2979,21 @@ private data class CanvasBgPreset(
 )
 
 private val canvasBackgroundPresets = listOf(
+    CanvasBgPreset("studio_white", "White", BackgroundStyle.SOLID, 0xFFFFFFFFL, 0xFFFFFFFFL, 0xFF111520L),
+    CanvasBgPreset("pitch_black", "Black", BackgroundStyle.SOLID, 0xFF000000L, 0xFF000000L),
+    CanvasBgPreset("comic_yellow", "Yellow", BackgroundStyle.SOLID, 0xFFFFD43BL, 0xFFFFD43BL, 0xFF111520L),
+    CanvasBgPreset("cream", "Cream", BackgroundStyle.SOLID, 0xFFFDF6E3L, 0xFFFDF6E3L, 0xFF111520L),
+    CanvasBgPreset("solid_red", "Red", BackgroundStyle.SOLID, 0xFFD91E2AL, 0xFFD91E2AL),
+    CanvasBgPreset("solid_sky", "Sky", BackgroundStyle.SOLID, 0xFF0EA5E9L, 0xFF0EA5E9L),
+    CanvasBgPreset("solid_violet", "Violet", BackgroundStyle.SOLID, 0xFF6C5CE7L, 0xFF6C5CE7L),
+    CanvasBgPreset("solid_slate", "Slate", BackgroundStyle.SOLID, 0xFF1E293BL, 0xFF1E293BL),
     CanvasBgPreset("midnight", "Midnight", BackgroundStyle.GRADIENT_LINEAR, 0xFF131826L, 0xFF281F4AL),
     CanvasBgPreset("sunset", "Sunset", BackgroundStyle.GRADIENT_LINEAR, 0xFFFF5E62L, 0xFFFF9966L),
     CanvasBgPreset("cyber", "Cyber", BackgroundStyle.GRADIENT_LINEAR, 0xFF00D2FFL, 0xFF6C5CE7L),
     CanvasBgPreset("gold_fire", "Gold Fire", BackgroundStyle.GRADIENT_RADIAL, 0xFFFFD43BL, 0xFFE53935L, 0xFF111520L),
     CanvasBgPreset("ocean", "Ocean", BackgroundStyle.GRADIENT_LINEAR, 0xFF0F2027L, 0xFF2C5364L),
     CanvasBgPreset("emerald", "Emerald", BackgroundStyle.GRADIENT_LINEAR, 0xFF0B8793L, 0xFF00D2A0L),
-    CanvasBgPreset("crimson", "Crimson", BackgroundStyle.GRADIENT_RADIAL, 0xFFFF3B5CL, 0xFF240B36L),
-    CanvasBgPreset("studio_white", "White", BackgroundStyle.SOLID, 0xFFFFFFFFL, 0xFFFFFFFFL, 0xFF111520L),
-    CanvasBgPreset("pitch_black", "Black", BackgroundStyle.SOLID, 0xFF000000L, 0xFF000000L),
-    CanvasBgPreset("comic_yellow", "Comic", BackgroundStyle.SOLID, 0xFFFFD43BL, 0xFFFFD43BL, 0xFF111520L)
+    CanvasBgPreset("crimson", "Crimson", BackgroundStyle.GRADIENT_RADIAL, 0xFFFF3B5CL, 0xFF240B36L)
 )
 
 @Composable
@@ -3056,3 +3508,22 @@ private fun ColorSwatchRow(
         )
     }
 }
+
+@Composable
+private fun FadingChipRow(
+    spacing: androidx.compose.ui.unit.Dp = 6.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit
+) {
+    val scrollState = rememberScrollState()
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+        verticalAlignment = verticalAlignment,
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScrollFade(scrollState, MaterialTheme.colorScheme.surface)
+            .horizontalScroll(scrollState),
+        content = content
+    )
+}
+

@@ -553,12 +553,13 @@ fun MemeFormatStudioScreen(
                     shape = RoundedCornerShape(50),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .minimumInteractiveComponentSize()
                         .padding(4.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.Rounded.Fullscreen, contentDescription = "Full screen preview", tint = Color.White, modifier = Modifier.size(14.dp))
                         Text(
@@ -573,7 +574,9 @@ fun MemeFormatStudioScreen(
                 message = statusMessage,
                 onDismiss = { statusMessage = null },
                 compact = true,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 52.dp)
             )
         }
 

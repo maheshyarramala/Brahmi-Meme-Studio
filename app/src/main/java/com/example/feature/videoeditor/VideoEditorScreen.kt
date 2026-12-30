@@ -523,14 +523,25 @@ fun VideoEditorScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("vid_editor_back")) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                Text(
-                    state.project.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
+                Column(
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
-                )
+                ) {
+                    Text(
+                        state.project.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (state.isSaved) "Saved ✓" else "Saving...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.isSaved) com.example.ui.theme.StudioEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("vid_editor_saved_badge")
+                    )
+                }
                 IconButton(onClick = { StudioHaptics.tick(hapticView); viewModel.undo() }, enabled = state.canUndo) {
                     Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
                 }

@@ -817,7 +817,7 @@ fun ProjectsScreen(
                                 .fillMaxWidth()
                                 .height(260.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF0A0D16))
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                         )
                     } else {
                         Box(
@@ -825,7 +825,7 @@ fun ProjectsScreen(
                                 .fillMaxWidth()
                                 .height(160.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF0A0D16)),
+                                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {

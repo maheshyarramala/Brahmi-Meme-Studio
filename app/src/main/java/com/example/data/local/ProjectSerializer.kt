@@ -84,6 +84,8 @@ object ProjectSerializer {
         root.put("headerBarColorHex", doc.headerBarColorHex)
         root.put("showSafeArea", doc.showSafeArea)
         root.put("safeAreaPreset", doc.safeAreaPreset.name)
+        root.put("panelGapPx", doc.panelGapPx.toDouble())
+        root.put("panelCornerRadiusPx", doc.panelCornerRadiusPx.toDouble())
 
         val adj = JSONObject().apply {
             put("brightness", doc.baseAdjustments.brightness.toDouble())
@@ -111,6 +113,15 @@ object ProjectSerializer {
             put("flipHorizontal", doc.baseAdjustments.flipHorizontal)
             put("flipVertical", doc.baseAdjustments.flipVertical)
             put("cropMaskShape", doc.baseAdjustments.cropMaskShape.name)
+            put("straightenAngleDeg", doc.baseAdjustments.straightenAngleDeg.toDouble())
+            put("blurFillBackground", doc.baseAdjustments.blurFillBackground)
+            put("blurFillStrength", doc.baseAdjustments.blurFillStrength.toDouble())
+            put("duotoneEnabled", doc.baseAdjustments.duotoneEnabled)
+            put("duotoneDarkHex", doc.baseAdjustments.duotoneDarkHex)
+            put("duotoneLightHex", doc.baseAdjustments.duotoneLightHex)
+            put("colorPopEnabled", doc.baseAdjustments.colorPopEnabled)
+            put("colorPopHueDeg", doc.baseAdjustments.colorPopHueDeg.toDouble())
+            put("colorPopToleranceDeg", doc.baseAdjustments.colorPopToleranceDeg.toDouble())
         }
         root.put("baseAdjustments", adj)
 
@@ -214,6 +225,24 @@ object ProjectSerializer {
                     obj.put("cropTop", layer.cropTop.toDouble())
                     obj.put("cropRight", layer.cropRight.toDouble())
                     obj.put("cropBottom", layer.cropBottom.toDouble())
+                    if (layer.eraseStrokes.isNotEmpty()) {
+                        val eraseArr = JSONArray()
+                        layer.eraseStrokes.forEach { s ->
+                            val ptsArr = JSONArray()
+                            s.points.forEach { pt ->
+                                ptsArr.put(JSONObject().apply {
+                                    put("x", pt.x.toDouble())
+                                    put("y", pt.y.toDouble())
+                                })
+                            }
+                            eraseArr.put(JSONObject().apply {
+                                put("style", s.style.name)
+                                put("widthFraction", s.widthFraction.toDouble())
+                                put("points", ptsArr)
+                            })
+                        }
+                        obj.put("eraseStrokes", eraseArr)
+                    }
                 }
                 is DrawingLayer -> {
                     obj.put("layerType", "DRAWING")
@@ -299,7 +328,16 @@ object ProjectSerializer {
                 rotationQuarterTurns = adjObj.optInt("rotationQuarterTurns", 0),
                 flipHorizontal = adjObj.optBoolean("flipHorizontal", false),
                 flipVertical = adjObj.optBoolean("flipVertical", false),
-                cropMaskShape = enumOrDefault(adjObj.optString("cropMaskShape"), CropMaskShape.NONE)
+                cropMaskShape = enumOrDefault(adjObj.optString("cropMaskShape"), CropMaskShape.NONE),
+                straightenAngleDeg = adjObj.optDouble("straightenAngleDeg", 0.0).toFloat().coerceIn(-45f, 45f),
+                blurFillBackground = adjObj.optBoolean("blurFillBackground", false),
+                blurFillStrength = adjObj.optDouble("blurFillStrength", 0.65).toFloat().coerceIn(0.15f, 1f),
+                duotoneEnabled = adjObj.optBoolean("duotoneEnabled", false),
+                duotoneDarkHex = adjObj.optLong("duotoneDarkHex", 0xFF1A0933L),
+                duotoneLightHex = adjObj.optLong("duotoneLightHex", 0xFFFFD43BL),
+                colorPopEnabled = adjObj.optBoolean("colorPopEnabled", false),
+                colorPopHueDeg = adjObj.optDouble("colorPopHueDeg", 0.0).toFloat().coerceIn(0f, 360f),
+                colorPopToleranceDeg = adjObj.optDouble("colorPopToleranceDeg", 32.0).toFloat().coerceIn(10f, 90f)
             )
         } else ImageAdjustments()
 
@@ -417,7 +455,32 @@ object ProjectSerializer {
                             cropLeft = obj.optDouble("cropLeft", 0.0).toFloat().coerceIn(0f, 0.88f),
                             cropTop = obj.optDouble("cropTop", 0.0).toFloat().coerceIn(0f, 0.88f),
                             cropRight = obj.optDouble("cropRight", 1.0).toFloat().coerceIn(0.12f, 1f),
-                            cropBottom = obj.optDouble("cropBottom", 1.0).toFloat().coerceIn(0.12f, 1f)
+                            cropBottom = obj.optDouble("cropBottom", 1.0).toFloat().coerceIn(0.12f, 1f),
+                            eraseStrokes = run {
+                                val out = mutableListOf<DrawingStroke>()
+                                val eArr = obj.optJSONArray("eraseStrokes")
+                                if (eArr != null) {
+                                    for (ei in 0 until eArr.length()) {
+                                        val sObj = eArr.optJSONObject(ei) ?: continue
+                                        val pts = mutableListOf<StrokePoint>()
+                                        val pArr = sObj.optJSONArray("points")
+                                        if (pArr != null) {
+                                            for (pi in 0 until pArr.length()) {
+                                                val pObj = pArr.optJSONObject(pi) ?: continue
+                                                pts.add(StrokePoint(pObj.optDouble("x", 0.0).toFloat(), pObj.optDouble("y", 0.0).toFloat()))
+                                            }
+                                        }
+                                        out.add(
+                                            DrawingStroke(
+                                                style = enumOrDefault(sObj.optString("style"), BrushStyle.ERASER),
+                                                widthFraction = sObj.optDouble("widthFraction", 0.06).toFloat().coerceIn(0.01f, 0.35f),
+                                                points = pts
+                                            )
+                                        )
+                                    }
+                                }
+                                out
+                            }
                         )
                     )
                     "DRAWING" -> {
@@ -491,7 +554,9 @@ object ProjectSerializer {
                 SafeAreaPreset.IG_REEL
             } else {
                 SafeAreaPreset.NONE
-            }
+            },
+            panelGapPx = root.optDouble("panelGapPx", 0.0).toFloat().coerceIn(0f, 48f),
+            panelCornerRadiusPx = root.optDouble("panelCornerRadiusPx", 0.0).toFloat().coerceIn(0f, 64f)
         )
     }
 
