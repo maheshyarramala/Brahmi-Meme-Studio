@@ -62,6 +62,10 @@ class ProjectRepository(private val projectDao: ProjectDao) {
         thumbnailPath: String? = null,
         isAutosave: Boolean = false
     ) {
+        require(doc.projectId.isNotBlank()) { "Project ID cannot be blank" }
+        require(doc.canvasWidthPx > 0 && doc.canvasHeightPx > 0) { "Canvas dimensions must be positive" }
+        val encoded = ProjectSerializer.encodeImageProject(doc)
+        require(encoded.isNotBlank()) { "Serialized image project JSON is blank" }
         val existing = projectDao.getProjectById(doc.projectId)
         val now = System.currentTimeMillis()
         projectDao.upsertProject(
@@ -77,7 +81,7 @@ class ProjectRepository(private val projectDao: ProjectDao) {
                 isFavorite = existing?.isFavorite ?: false,
                 isAutosaved = isAutosave,
                 schemaVersion = doc.schemaVersion,
-                documentJson = ProjectSerializer.encodeImageProject(doc),
+                documentJson = encoded,
                 createdAtMs = existing?.createdAtMs ?: now,
                 updatedAtMs = now
             )
@@ -89,6 +93,10 @@ class ProjectRepository(private val projectDao: ProjectDao) {
         thumbnailPath: String? = null,
         isAutosave: Boolean = false
     ) {
+        require(doc.projectId.isNotBlank()) { "Project ID cannot be blank" }
+        require(doc.canvasWidthPx > 0 && doc.canvasHeightPx > 0) { "Canvas dimensions must be positive" }
+        val encoded = ProjectSerializer.encodeVideoProject(doc)
+        require(encoded.isNotBlank()) { "Serialized video project JSON is blank" }
         val existing = projectDao.getProjectById(doc.projectId)
         val now = System.currentTimeMillis()
         val durationMs = TimelineEngine.computeTotalDurationMs(doc)
@@ -105,7 +113,7 @@ class ProjectRepository(private val projectDao: ProjectDao) {
                 isFavorite = existing?.isFavorite ?: false,
                 isAutosaved = isAutosave,
                 schemaVersion = doc.schemaVersion,
-                documentJson = ProjectSerializer.encodeVideoProject(doc),
+                documentJson = encoded,
                 createdAtMs = existing?.createdAtMs ?: now,
                 updatedAtMs = now
             )
@@ -117,6 +125,10 @@ class ProjectRepository(private val projectDao: ProjectDao) {
         thumbnailPath: String? = null,
         isAutosave: Boolean = false
     ) {
+        require(doc.projectId.isNotBlank()) { "Project ID cannot be blank" }
+        require(doc.canvasWidthPx > 0 && doc.canvasHeightPx > 0) { "Canvas dimensions must be positive" }
+        val encoded = ProjectSerializer.encodeCollageProject(doc)
+        require(encoded.isNotBlank()) { "Serialized collage project JSON is blank" }
         val existing = projectDao.getProjectById(doc.projectId)
         val now = System.currentTimeMillis()
         projectDao.upsertProject(
@@ -132,7 +144,7 @@ class ProjectRepository(private val projectDao: ProjectDao) {
                 isFavorite = existing?.isFavorite ?: false,
                 isAutosaved = isAutosave,
                 schemaVersion = doc.schemaVersion,
-                documentJson = ProjectSerializer.encodeCollageProject(doc),
+                documentJson = encoded,
                 createdAtMs = existing?.createdAtMs ?: now,
                 updatedAtMs = now
             )
@@ -141,7 +153,6 @@ class ProjectRepository(private val projectDao: ProjectDao) {
 
     suspend fun renameProject(id: String, newTitle: String) {
         val clean = newTitle.trim().ifBlank { return }
-        projectDao.renameProject(id, clean, System.currentTimeMillis())
         val existing = projectDao.getProjectById(id) ?: return
         val updatedJson = when (existing.type) {
             ProjectType.IMAGE.name -> runCatching {
@@ -173,20 +184,22 @@ class ProjectRepository(private val projectDao: ProjectDao) {
         val newProjId = newId(prefix)
         val now = System.currentTimeMillis()
         val newTitle = "${existing.title} Copy"
-        val newJson = when (existing.type) {
-            ProjectType.IMAGE.name -> ProjectSerializer.encodeImageProject(
-                ProjectSerializer.decodeImageProject(existing.documentJson)
-                    .copy(projectId = newProjId, title = newTitle)
-            )
-            ProjectType.COLLAGE.name -> ProjectSerializer.encodeCollageProject(
-                ProjectSerializer.decodeCollageProject(existing.documentJson)
-                    .copy(projectId = newProjId, title = newTitle)
-            )
-            else -> ProjectSerializer.encodeVideoProject(
-                ProjectSerializer.decodeVideoProject(existing.documentJson)
-                    .copy(projectId = newProjId, title = newTitle)
-            )
-        }
+        val newJson = runCatching {
+            when (existing.type) {
+                ProjectType.IMAGE.name -> ProjectSerializer.encodeImageProject(
+                    ProjectSerializer.decodeImageProject(existing.documentJson)
+                        .copy(projectId = newProjId, title = newTitle)
+                )
+                ProjectType.COLLAGE.name -> ProjectSerializer.encodeCollageProject(
+                    ProjectSerializer.decodeCollageProject(existing.documentJson)
+                        .copy(projectId = newProjId, title = newTitle)
+                )
+                else -> ProjectSerializer.encodeVideoProject(
+                    ProjectSerializer.decodeVideoProject(existing.documentJson)
+                        .copy(projectId = newProjId, title = newTitle)
+                )
+            }
+        }.getOrNull() ?: return null
         projectDao.upsertProject(
             existing.copy(
                 id = newProjId,
@@ -266,12 +279,17 @@ class FontRepository(private val customFontDao: CustomFontDao) {
             addedAtMs = System.currentTimeMillis()
         )
         customFontDao.upsertFont(entity)
+        val scripts = buildSet {
+            add(FontScript.ENGLISH)
+            if (supportsTelugu) add(FontScript.TELUGU)
+            if (supportsHindi) add(FontScript.HINDI)
+        }
         return AppFont(
             id = entity.id,
             displayName = entity.displayName,
             familyName = entity.displayName,
             category = FontCategory.CUSTOM,
-            scripts = setOf(FontScript.ENGLISH),
+            scripts = scripts,
             customFilePath = entity.filePath,
             licenseInfo = "User Imported Local Font",
             isCustom = true

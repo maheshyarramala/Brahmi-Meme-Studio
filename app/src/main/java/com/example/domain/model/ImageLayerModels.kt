@@ -188,7 +188,10 @@ data class TextLayer(
     val innerShadowRadiusPx: Float = 5f,
     val textureImagePath: String? = null,
     val skewX: Float = 0f, // -0.6f..0.6f
-    val skewY: Float = 0f  // -0.4f..0.4f
+    val skewY: Float = 0f, // -0.4f..0.4f
+    val isUnderline: Boolean = false,
+    val isHollow: Boolean = false,
+    val isVertical: Boolean = false
 ) : MemeLayer() {
     override fun withTransform(
         x: Float, y: Float, scale: Float, rotationDeg: Float, opacity: Float

@@ -109,9 +109,22 @@ object CanvasPresets {
         safeSideFraction = 0.06f
     )
 
+    val PORTRAIT_3_4 = CanvasPreset(
+        id = "portrait_3_4",
+        name = "Portrait 3:4",
+        shortLabel = "3:4",
+        platform = "Poster",
+        widthPx = 1080,
+        heightPx = 1440,
+        safeTopFraction = 0.06f,
+        safeBottomFraction = 0.06f,
+        safeSideFraction = 0.05f
+    )
+
     val all: List<CanvasPreset> = listOf(
         INSTAGRAM_SQUARE,
         INSTAGRAM_PORTRAIT,
+        PORTRAIT_3_4,
         INSTAGRAM_REELS,
         YOUTUBE_SHORTS,
         YOUTUBE_THUMBNAIL,

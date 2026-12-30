@@ -1228,8 +1228,13 @@ class ImageRenderEngine(private val context: Context) {
         val rawDisplayText = if (layer.isAllCaps) layer.text.uppercase() else layer.text
         if (rawDisplayText.isBlank()) return 0f to 0f
         val parsed = InlineHighlightParser.parse(rawDisplayText)
-        val displayText = parsed.plainText
-        if (displayText.isBlank()) return 0f to 0f
+        val baseDisplayText = parsed.plainText
+        if (baseDisplayText.isBlank()) return 0f to 0f
+        val displayText = if (layer.isVertical && abs(layer.curveDeg) < 4f) {
+            formatVerticalGraphemes(baseDisplayText)
+        } else {
+            baseDisplayText
+        }
 
         val typeface = FontCatalog.resolveTypeface(
             context = context,
@@ -1240,8 +1245,9 @@ class ImageRenderEngine(private val context: Context) {
             italic = layer.isItalic
         )
 
-        val maxTextW = (canvasW * layer.maxWidthFraction).roundToInt().coerceAtLeast(100)
         val fontSize = layer.fontSizePx * scaleFactor
+        val minTextW = (fontSize * 1.25f).coerceAtMost(canvasW.coerceAtLeast(100f)).roundToInt()
+        val maxTextW = (canvasW * layer.maxWidthFraction).roundToInt().coerceAtLeast(maxOf(100, minTextW))
 
         val textAlign = when (layer.alignment) {
             TextAlignMode.LEFT -> Layout.Alignment.ALIGN_NORMAL
@@ -1258,6 +1264,7 @@ class ImageRenderEngine(private val context: Context) {
                 this.textSize = fontSize
                 this.letterSpacing = layer.letterSpacingEm
                 this.alpha = alphaInt
+                this.isUnderlineText = layer.isUnderline
                 color = layer.textColorHex.toInt()
             }
 
@@ -1282,7 +1289,7 @@ class ImageRenderEngine(private val context: Context) {
                     RectF(-arcRadius, -arcRadius * 2f, arcRadius, 0f)
                 }
                 val startAngle = if (sweepDeg > 0f) -90f - sweepDeg / 2f else 90f + abs(sweepDeg) / 2f
-                val sweepAngle = if (sweepDeg > 0f) sweepDeg else sweepDeg
+                val sweepAngle = sweepDeg
                 path.addArc(oval, startAngle, sweepAngle)
                 fillPaint.textAlign = Paint.Align.CENTER
 
@@ -1424,13 +1431,14 @@ class ImageRenderEngine(private val context: Context) {
                 }
             }
 
-            // Stroke outline
-            if (layer.strokeWidthPx > 0.5f) {
+            // Stroke outline (guaranteed minimum stroke width when hollow outline mode is enabled)
+            val effectiveStrokePx = if (layer.isHollow) max(layer.strokeWidthPx, 3.0f) else layer.strokeWidthPx
+            if (effectiveStrokePx > 0.5f) {
                 val strokePaint = TextPaint(fillPaint).apply {
                     style = Paint.Style.STROKE
                     strokeJoin = Paint.Join.ROUND
                     strokeCap = Paint.Cap.ROUND
-                    strokeWidth = layer.strokeWidthPx * scaleFactor
+                    strokeWidth = effectiveStrokePx * scaleFactor
                     color = layer.strokeColorHex.toInt()
                     alpha = alphaInt
                     if (layer.shadowEnabled && layer.depth3dPx <= 0.5f) {
@@ -1445,43 +1453,45 @@ class ImageRenderEngine(private val context: Context) {
                 buildStaticLayout(displayText, strokePaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
             }
 
-            // Fill (solid, inline two-tone highlight spans, gradient, or photo texture shader)
-            applyTextFillShader(fillPaint, layer, textureBmp, 0f, 0f, layout.width.toFloat(), contentH, alphaInt)
-            val fillCharSeq = if (parsed.spans.isNotEmpty() && !layer.gradientEnabled && textureBmp == null) {
-                buildFillCharSequence(parsed, layer.highlightColorHex, alphaInt)
-            } else {
-                displayText
-            }
-            if (layer.strokeWidthPx <= 0.5f && layer.shadowEnabled && layer.depth3dPx <= 0.5f) {
-                fillPaint.setShadowLayer(
-                    layer.shadowRadiusPx * scaleFactor,
-                    layer.shadowOffsetX * scaleFactor,
-                    layer.shadowOffsetY * scaleFactor,
-                    layer.shadowColorHex.toInt()
-                )
-            }
-
-            if (layer.innerShadowEnabled) {
-                val pad = max(8f, layer.innerShadowRadiusPx * 2f * scaleFactor)
-                val innerSave = canvas.saveLayer(-pad, -pad, layout.width + pad, contentH + pad, null)
-                buildStaticLayout(fillCharSeq, fillPaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
-                // Draw an inward-offset inner-edge shadow clipped strictly to glyph alpha
-                val innerEdgePaint = TextPaint(fillPaint).apply {
-                    shader = null
-                    style = Paint.Style.STROKE
-                    strokeWidth = max(2f, layer.innerShadowRadiusPx * scaleFactor * 1.4f)
-                    strokeJoin = Paint.Join.ROUND
-                    color = layer.innerShadowColorHex.toInt()
-                    alpha = ((Color.alpha(layer.innerShadowColorHex.toInt()) / 255f) * 0.72f * 255f).roundToInt()
-                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+            if (!layer.isHollow) {
+                // Fill (solid, inline two-tone highlight spans, gradient, or photo texture shader)
+                applyTextFillShader(fillPaint, layer, textureBmp, 0f, 0f, layout.width.toFloat(), contentH, alphaInt)
+                val fillCharSeq = if (!layer.isVertical && parsed.spans.isNotEmpty() && !layer.gradientEnabled && textureBmp == null) {
+                    buildFillCharSequence(parsed, layer.highlightColorHex, alphaInt)
+                } else {
+                    displayText
                 }
-                canvas.save()
-                canvas.translate(1.5f * scaleFactor, 2f * scaleFactor)
-                buildStaticLayout(displayText, innerEdgePaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
-                canvas.restore()
-                canvas.restoreToCount(innerSave)
-            } else {
-                buildStaticLayout(fillCharSeq, fillPaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
+                if (effectiveStrokePx <= 0.5f && layer.shadowEnabled && layer.depth3dPx <= 0.5f) {
+                    fillPaint.setShadowLayer(
+                        layer.shadowRadiusPx * scaleFactor,
+                        layer.shadowOffsetX * scaleFactor,
+                        layer.shadowOffsetY * scaleFactor,
+                        layer.shadowColorHex.toInt()
+                    )
+                }
+
+                if (layer.innerShadowEnabled) {
+                    val pad = max(8f, layer.innerShadowRadiusPx * 2f * scaleFactor)
+                    val innerSave = canvas.saveLayer(-pad, -pad, layout.width + pad, contentH + pad, null)
+                    buildStaticLayout(fillCharSeq, fillPaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
+                    // Draw an inward-offset inner-edge shadow clipped strictly to glyph alpha
+                    val innerEdgePaint = TextPaint(fillPaint).apply {
+                        shader = null
+                        style = Paint.Style.STROKE
+                        strokeWidth = max(2f, layer.innerShadowRadiusPx * scaleFactor * 1.4f)
+                        strokeJoin = Paint.Join.ROUND
+                        color = layer.innerShadowColorHex.toInt()
+                        alpha = ((Color.alpha(layer.innerShadowColorHex.toInt()) / 255f) * 0.72f * 255f).roundToInt()
+                        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+                    }
+                    canvas.save()
+                    canvas.translate(1.5f * scaleFactor, 2f * scaleFactor)
+                    buildStaticLayout(displayText, innerEdgePaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
+                    canvas.restore()
+                    canvas.restoreToCount(innerSave)
+                } else {
+                    buildStaticLayout(fillCharSeq, fillPaint, maxTextW, textAlign, layer.lineHeightMultiplier).draw(canvas)
+                }
             }
 
             canvas.restore()
@@ -1561,6 +1571,28 @@ class ImageRenderEngine(private val context: Context) {
             .setLineSpacing(0f, lineMult.coerceIn(0.8f, 2.5f))
             .setIncludePad(true)
             .build()
+    }
+
+    /** Formats text into intentional vertical columns without splitting Telugu/Hindi combining marks. */
+    private fun formatVerticalGraphemes(text: String): String {
+        val boundary = java.text.BreakIterator.getCharacterInstance()
+        val out = StringBuilder()
+        text.split('\n').forEachIndexed { lineIdx, line ->
+            if (lineIdx > 0) out.append('\n')
+            boundary.setText(line)
+            var start = boundary.first()
+            var end = boundary.next()
+            var first = true
+            while (end != java.text.BreakIterator.DONE) {
+                val cluster = line.substring(start, end)
+                if (!first) out.append('\n')
+                out.append(cluster)
+                first = false
+                start = end
+                end = boundary.next()
+            }
+        }
+        return out.toString()
     }
 
     private fun loadBaseBitmap(doc: ImageProjectDocument, reqW: Int, reqH: Int): Bitmap? {

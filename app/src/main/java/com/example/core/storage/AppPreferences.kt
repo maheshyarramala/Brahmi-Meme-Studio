@@ -5,12 +5,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
 private val Context.memeStudioDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "meme_studio_preferences"
@@ -61,7 +64,11 @@ class AppPreferences(private val context: Context) {
         val PROJECT_TAGS_JSON = stringPreferencesKey("project_tags_json")
     }
 
-    val settingsFlow: Flow<UserSettings> = context.memeStudioDataStore.data.map { prefs ->
+    val settingsFlow: Flow<UserSettings> = context.memeStudioDataStore.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { prefs ->
         val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.name
         val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.DARK)
         val recentCsv = prefs[Keys.RECENT_FONTS] ?: "anton,bebas_neue,oswald"

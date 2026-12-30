@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class ShapeStylePreset(
@@ -126,6 +127,7 @@ class ImageEditorViewModel(
     val uiState: StateFlow<ImageEditorUiState> = _uiState.asStateFlow()
 
     fun loadDocument(doc: ImageProjectDocument, initialSelectedId: String? = null) {
+        autosaveJob?.cancel()
         undoStack.clear()
         val sel = initialSelectedId ?: doc.layers.lastOrNull()?.id
         _uiState.value = ImageEditorUiState(
@@ -171,34 +173,43 @@ class ImageEditorViewModel(
         _uiState.value = _uiState.value.copy(canUndo = undoStack.canUndo, canRedo = undoStack.canRedo)
     }
 
-    /** Hit-test visible unlocked layers from top to bottom and select the tapped one. */
+    /** Hit-test visible unlocked layers from top to bottom using rotated local bounds and actual resized dimensions. */
     fun selectLayerAt(normX: Float, normY: Float): String? {
-        val hit = _uiState.value.document.layers.asReversed().firstOrNull { layer ->
+        val doc = _uiState.value.document
+        val aspect = (doc.canvasWidthPx.toFloat() / doc.canvasHeightPx.coerceAtLeast(1)).coerceIn(0.35f, 3f)
+        val hit = doc.layers.asReversed().firstOrNull { layer ->
             if (!layer.isVisible || layer.isLocked) return@firstOrNull false
             val halfW: Float
             val halfH: Float
             when (layer) {
                 is TextLayer -> {
                     val lines = layer.text.split('\n').size.coerceAtLeast(1)
-                    halfW = (0.34f * layer.scale).coerceIn(0.14f, 0.48f)
-                    halfH = (0.075f * lines * layer.scale).coerceIn(0.06f, 0.36f)
+                    val baseW = (layer.maxWidthFraction * 0.5f).coerceIn(0.10f, 0.50f)
+                    halfW = (baseW * layer.scale).coerceIn(0.10f, 0.60f)
+                    halfH = (0.075f * lines * layer.scale).coerceIn(0.06f, 0.42f)
                 }
                 is StickerLayer -> {
-                    halfW = (0.14f * layer.scale).coerceIn(0.07f, 0.38f)
-                    halfH = (0.14f * layer.scale).coerceIn(0.07f, 0.38f)
+                    halfW = (0.14f * layer.scale).coerceIn(0.07f, 0.42f)
+                    halfH = (0.14f * layer.scale).coerceIn(0.07f, 0.42f)
                 }
                 is ShapeLayer -> {
-                    halfW = (0.20f * layer.scale).coerceIn(0.09f, 0.45f)
-                    halfH = (0.14f * layer.scale).coerceIn(0.07f, 0.38f)
+                    halfW = (layer.widthFraction * 0.5f * layer.scale).coerceIn(0.07f, 0.55f)
+                    halfH = (layer.heightFraction * 0.5f * layer.scale).coerceIn(0.05f, 0.50f)
                 }
                 is ImageOverlayLayer -> {
-                    halfW = (0.22f * layer.scale).coerceIn(0.09f, 0.48f)
-                    halfH = (0.22f * layer.scale).coerceIn(0.09f, 0.48f)
+                    halfW = (layer.widthFraction * 0.5f * layer.scale).coerceIn(0.08f, 0.72f)
+                    halfH = (layer.widthFraction * 0.5f * layer.scale * aspect).coerceIn(0.08f, 0.72f)
                 }
                 is DrawingLayer -> return@firstOrNull false
             }
-            normX in (layer.x - halfW)..(layer.x + halfW) &&
-                normY in (layer.y - halfH)..(layer.y + halfH)
+            val dx = (normX - layer.x) * aspect
+            val dy = normY - layer.y
+            val rad = -Math.toRadians(layer.rotationDeg.toDouble())
+            val cosR = kotlin.math.cos(rad).toFloat()
+            val sinR = kotlin.math.sin(rad).toFloat()
+            val localX = (dx * cosR - dy * sinR) / aspect
+            val localY = dx * sinR + dy * cosR
+            kotlin.math.abs(localX) <= halfW && kotlin.math.abs(localY) <= halfH
         }
         val nextTool = when (hit) {
             is TextLayer -> "TEXT"
@@ -1442,12 +1453,14 @@ class ImageEditorViewModel(
                     val hidden = cur.layers.filterNot { it.isVisible }
                     cur.copy(layers = hidden + mergedLayer)
                 }
-                _uiState.value = _uiState.value.copy(
-                    selectedLayerId = mergedLayer.id,
-                    statusMessage = "Merged ${visibleLayers.size} visible layers (Undo available)"
-                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        selectedLayerId = mergedLayer.id,
+                        statusMessage = "Merged ${visibleLayers.size} visible layers (Undo available)"
+                    )
+                }
             }.onFailure {
-                _uiState.value = _uiState.value.copy(statusMessage = "Could not flatten layers")
+                _uiState.update { cur -> cur.copy(statusMessage = "Could not flatten layers") }
             }
         }
     }
@@ -1514,6 +1527,7 @@ class ImageEditorViewModel(
     }
 
     fun saveProjectNow(customFonts: List<AppFont> = emptyList()) {
+        autosaveJob?.cancel()
         val doc = _uiState.value.document
         viewModelScope.launch(Dispatchers.IO) {
             val saved = runCatching {
@@ -1523,10 +1537,16 @@ class ImageEditorViewModel(
                 projectRepository.saveImageProject(doc, thumbPath, isAutosave = false)
             }.isSuccess
             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                _uiState.value = _uiState.value.copy(
-                    isSaved = saved,
-                    statusMessage = if (saved) "Project saved locally" else "Could not save project"
-                )
+                _uiState.update { cur ->
+                    if (cur.document.projectId == doc.projectId) {
+                        cur.copy(
+                            isSaved = saved,
+                            statusMessage = if (saved) "Project saved locally" else "Could not save project"
+                        )
+                    } else {
+                        cur.copy(statusMessage = if (saved) "Project saved locally" else "Could not save project")
+                    }
+                }
             }
         }
     }
@@ -1539,9 +1559,11 @@ class ImageEditorViewModel(
                 templateRepository.savePersonalTemplate(finalTitle, category, doc.copy(title = finalTitle))
             }.isSuccess
             kotlinx.coroutines.withContext(Dispatchers.Main) {
-                _uiState.value = _uiState.value.copy(
-                    statusMessage = if (ok) "Saved \"$finalTitle\" to My Templates" else "Could not save template"
-                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        statusMessage = if (ok) "Saved \"$finalTitle\" to My Templates" else "Could not save template"
+                    )
+                }
             }
         }
     }
@@ -1567,20 +1589,24 @@ class ImageEditorViewModel(
                     resolutionLabel = "${doc.canvasWidthPx}×${doc.canvasHeightPx}",
                     fileSizeBytes = size
                 )
-                _uiState.value = _uiState.value.copy(
-                    exportState = ExportState.Success(
-                        outputPath = outFile.absolutePath,
-                        contentUri = galleryUri,
-                        fileSizeBytes = size,
-                        mimeType = config.format.mimeType,
-                        formatLabel = config.format.label,
-                        resolutionLabel = "${doc.canvasWidthPx}×${doc.canvasHeightPx}"
+                _uiState.update { cur ->
+                    cur.copy(
+                        exportState = ExportState.Success(
+                            outputPath = outFile.absolutePath,
+                            contentUri = galleryUri,
+                            fileSizeBytes = size,
+                            mimeType = config.format.mimeType,
+                            formatLabel = config.format.label,
+                            resolutionLabel = "${doc.canvasWidthPx}×${doc.canvasHeightPx}"
+                        )
                     )
-                )
+                }
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    exportState = ExportState.Error(err.localizedMessage ?: "Export failed")
-                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        exportState = ExportState.Error(err.localizedMessage ?: "Export failed")
+                    )
+                }
             }
         }
     }
@@ -1593,7 +1619,7 @@ class ImageEditorViewModel(
         customFonts: List<AppFont>
     ) {
         val doc = _uiState.value.document
-        _uiState.value = _uiState.value.copy(exportState = ExportState.Running(8, "Preparing ${format.label}..."))
+        _uiState.update { it.copy(exportState = ExportState.Running(8, "Preparing ${format.label}...")) }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val outFile = mediaFileManager.createExportFile("${doc.title}_${motion.name.lowercase()}", format.extension)
@@ -1606,7 +1632,7 @@ class ImageEditorViewModel(
                     durationMs = durationMs,
                     customFonts = customFonts
                 ) { pct, stage ->
-                    _uiState.value = _uiState.value.copy(exportState = ExportState.Running(pct, stage))
+                    _uiState.update { cur -> cur.copy(exportState = ExportState.Running(pct, stage)) }
                 }
                 val size = outFile.length()
                 val resLabel = if (format == com.example.core.export.AnimatedExportFormat.ANIMATED_WEBP) "512×512" else "384px"
@@ -1623,42 +1649,48 @@ class ImageEditorViewModel(
                     resolutionLabel = resLabel,
                     fileSizeBytes = size
                 )
-                _uiState.value = _uiState.value.copy(
-                    exportState = ExportState.Success(
-                        outputPath = outFile.absolutePath,
-                        contentUri = galleryUri,
-                        fileSizeBytes = size,
-                        mimeType = format.mimeType,
-                        formatLabel = format.label,
-                        resolutionLabel = resLabel
+                _uiState.update { cur ->
+                    cur.copy(
+                        exportState = ExportState.Success(
+                            outputPath = outFile.absolutePath,
+                            contentUri = galleryUri,
+                            fileSizeBytes = size,
+                            mimeType = format.mimeType,
+                            formatLabel = format.label,
+                            resolutionLabel = resLabel
+                        )
                     )
-                )
+                }
             }.onFailure { err ->
-                _uiState.value = _uiState.value.copy(
-                    exportState = ExportState.Error(err.localizedMessage ?: "Animated export failed")
-                )
+                _uiState.update { cur ->
+                    cur.copy(
+                        exportState = ExportState.Error(err.localizedMessage ?: "Animated export failed")
+                    )
+                }
             }
         }
     }
 
     fun resetExportState() {
-        _uiState.value = _uiState.value.copy(exportState = ExportState.Idle)
+        _uiState.update { it.copy(exportState = ExportState.Idle) }
     }
 
     fun clearStatusMessage() {
-        _uiState.value = _uiState.value.copy(statusMessage = null)
+        _uiState.update { it.copy(statusMessage = null) }
     }
 
     private fun scheduleAutosave(doc: ImageProjectDocument) {
-        _uiState.value = _uiState.value.copy(isSaved = false)
+        _uiState.update { it.copy(isSaved = false) }
         autosaveJob?.cancel()
         autosaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(700L)
-            runCatching {
+            val saved = runCatching {
                 projectRepository.saveImageProject(doc, isAutosave = true)
                 preferences.setLastAutosaveProjectId(doc.projectId)
+            }.isSuccess
+            _uiState.update { cur ->
+                if (cur.document.projectId == doc.projectId) cur.copy(isSaved = saved) else cur
             }
-            _uiState.value = _uiState.value.copy(isSaved = true)
         }
     }
 }

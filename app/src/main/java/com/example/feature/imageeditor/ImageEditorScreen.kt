@@ -415,10 +415,30 @@ fun ImageEditorScreen(
         docStrokeSignature = currentStrokeCount
     }
 
-    LaunchedEffect(state.activeTool, state.selectedLayerId) {
+    LaunchedEffect(
+        state.activeTool,
+        state.selectedLayerId,
+        state.isCropModeActive,
+        state.isEyedropperActive,
+        state.isOverlayEraseMode
+    ) {
         if (state.isOverlayEraseMode && (state.activeTool != "PHOTO" || state.selectedImageOverlayLayer == null)) {
             viewModel.setOverlayEraseMode(false)
         }
+        gesturePanX = 0f
+        gesturePanY = 0f
+        gestureScale = 1f
+        gestureRotation = 0f
+        isDraggingLayer = false
+        isDraggingHandle = false
+        liveEdgeWidthFraction = null
+        liveEdgeHeightFraction = null
+        handleReadoutLabel = null
+        liveStrokePoints.clear()
+        liveOverlayEraseScreenPts.clear()
+        activeCursorPos = null
+        activeVerticalGuides = emptyList()
+        activeHorizontalGuides = emptyList()
     }
 
     val isCropModeActiveInEditor = state.isCropModeActive && state.activeTool == "PHOTO"
@@ -1137,8 +1157,8 @@ fun ImageEditorScreen(
                                             } else {
                                                 canvasZoom = (canvasZoom * zoom).coerceIn(1f, 4f)
                                                 if (canvasZoom > 1.02f) {
-                                                    canvasPanX = (canvasPanX + pan.x).coerceIn(-w * 0.6f, w * 0.6f)
-                                                    canvasPanY = (canvasPanY + pan.y).coerceIn(-h * 0.6f, h * 0.6f)
+                                                    canvasPanX = (canvasPanX + pan.x * canvasZoom).coerceIn(-w * 0.6f * canvasZoom, w * 0.6f * canvasZoom)
+                                                    canvasPanY = (canvasPanY + pan.y * canvasZoom).coerceIn(-h * 0.6f * canvasZoom, h * 0.6f * canvasZoom)
                                                 } else {
                                                     canvasPanX = 0f
                                                     canvasPanY = 0f
@@ -1149,7 +1169,7 @@ fun ImageEditorScreen(
                                 }
                             } finally {
                                 val selId = state.selectedLayerId
-                                if (moved && selId != null) {
+                                if (moved && isDraggingLayer && selId != null && !isDraggingHandle) {
                                     viewModel.commitLayerGestureTransform(
                                         layerId = selId,
                                         dxFraction = gesturePanX,
@@ -1157,7 +1177,7 @@ fun ImageEditorScreen(
                                         scaleFactor = totalScale,
                                         rotationDelta = totalRot
                                     )
-                                } else if (!moved) {
+                                } else if (!moved && !isDraggingHandle) {
                                     val nowTap = System.currentTimeMillis()
                                     val prevSelected = state.selectedLayerId
                                     val nx = (down.position.x / w).coerceIn(0f, 1f)
@@ -2623,6 +2643,10 @@ private fun LayerSelectionHandlesOverlay(
                                 var lastScaleFactor = 1f
                                 var isCornerOrUniformScale = false
                                 var lastEmitMs = 0L
+                                var pendingTextW: Float? = null
+                                var pendingOverlayW: Float? = null
+                                var pendingShapeW: Float? = null
+                                var pendingShapeH: Float? = null
 
                                 try {
                                     while (true) {
@@ -2655,9 +2679,11 @@ private fun LayerSelectionHandlesOverlay(
                                                         if (kotlin.math.abs(startLayer.curveDeg) < 4f) {
                                                             val dx = kotlin.math.abs(curLx) - startLocalAbsX
                                                             val nextW = (startTextMaxW + (dx * 2f) / (cw * startScale)).coerceIn(0.18f, 0.98f)
+                                                            pendingTextW = nextW
                                                             val nowMs = android.os.SystemClock.uptimeMillis()
                                                             if (nowMs - lastEmitMs >= 28L) {
                                                                 lastEmitMs = nowMs
+                                                                pendingTextW = null
                                                                 onTextWidthChange(nextW)
                                                             }
                                                         } else {
@@ -2669,18 +2695,24 @@ private fun LayerSelectionHandlesOverlay(
                                                     is com.example.domain.model.ImageOverlayLayer -> {
                                                         val dx = kotlin.math.abs(curLx) - startLocalAbsX
                                                         val nextW = (startOverlayW + (dx * 2f) / (cw * startScale)).coerceIn(0.10f, 1.45f)
+                                                        pendingOverlayW = nextW
                                                         val nowMs = android.os.SystemClock.uptimeMillis()
                                                         if (nowMs - lastEmitMs >= 24L) {
                                                             lastEmitMs = nowMs
+                                                            pendingOverlayW = null
                                                             onOverlayWidthChange(nextW)
                                                         }
                                                     }
                                                     is com.example.domain.model.ShapeLayer -> {
                                                         val dx = kotlin.math.abs(curLx) - startLocalAbsX
                                                         val nextW = (startShapeW + (dx * 2f) / (cw * startScale)).coerceIn(0.10f, 0.98f)
+                                                        pendingShapeW = nextW
+                                                        pendingShapeH = startShapeH
                                                         val nowMs = android.os.SystemClock.uptimeMillis()
                                                         if (nowMs - lastEmitMs >= 24L) {
                                                             lastEmitMs = nowMs
+                                                            pendingShapeW = null
+                                                            pendingShapeH = null
                                                             onShapeSizeChange(nextW, startShapeH)
                                                         }
                                                     }
@@ -2695,9 +2727,13 @@ private fun LayerSelectionHandlesOverlay(
                                                 if (startLayer is com.example.domain.model.ShapeLayer) {
                                                     val dy = kotlin.math.abs(curLy) - startLocalAbsY
                                                     val nextH = (startShapeH + (dy * 2f) / (ch * startScale)).coerceIn(0.06f, 0.92f)
+                                                    pendingShapeW = startShapeW
+                                                    pendingShapeH = nextH
                                                     val nowMs = android.os.SystemClock.uptimeMillis()
                                                     if (nowMs - lastEmitMs >= 24L) {
                                                         lastEmitMs = nowMs
+                                                        pendingShapeW = null
+                                                        pendingShapeH = null
                                                         onShapeSizeChange(startShapeW, nextH)
                                                     }
                                                 } else {
@@ -2718,6 +2754,13 @@ private fun LayerSelectionHandlesOverlay(
                                     if (isCornerOrUniformScale) {
                                         onCornerScaleEnd(lastScaleFactor)
                                     } else {
+                                        pendingTextW?.let { onTextWidthChange(it) }
+                                        pendingOverlayW?.let { onOverlayWidthChange(it) }
+                                        val pw = pendingShapeW
+                                        val ph = pendingShapeH
+                                        if (pw != null && ph != null) {
+                                            onShapeSizeChange(pw, ph)
+                                        }
                                         onEdgeDragEnd()
                                     }
                                 }

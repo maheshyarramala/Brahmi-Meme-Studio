@@ -420,6 +420,9 @@ internal fun TextToolPanel(
                     FadingChipRow(spacing = 8.dp) {
                         FilterChip(selected = textLayer.isAllCaps, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isAllCaps = !it.isAllCaps) } }, label = { Text("CAPS") })
                         FilterChip(selected = textLayer.isItalic, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isItalic = !it.isItalic) } }, label = { Text("Italic") })
+                        FilterChip(selected = textLayer.isUnderline, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isUnderline = !it.isUnderline) } }, label = { Text("Underline") })
+                        FilterChip(selected = textLayer.isHollow, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isHollow = !it.isHollow) } }, label = { Text("Hollow") })
+                        FilterChip(selected = textLayer.isVertical, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(isVertical = !it.isVertical) } }, label = { Text("Vertical") })
                         FilterChip(selected = textLayer.gradientEnabled, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(gradientEnabled = !it.gradientEnabled) } }, label = { Text("Gradient") })
                         FilterChip(selected = textLayer.shadowEnabled, onClick = { viewModel.beginGestureUndo(); viewModel.updateSelectedText { it.copy(shadowEnabled = !it.shadowEnabled) } }, label = { Text("Shadow") })
                         FilterChip(

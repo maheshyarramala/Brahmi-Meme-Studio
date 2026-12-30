@@ -28,7 +28,10 @@ enum class CaptionAnimationPreset(val label: String) {
     SLIDE_UP("Slide Up"),
     BOUNCE("Bounce"),
     TYPEWRITER("Type"),
-    ZOOM_PULSE("Pulse")
+    ZOOM_PULSE("Pulse"),
+    SHAKE("Shake"),
+    ROTATE("Spin"),
+    WORD_BY_WORD("Word")
 }
 
 enum class KeyframeEasing(val label: String) {

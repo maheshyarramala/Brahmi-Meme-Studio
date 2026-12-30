@@ -37,7 +37,10 @@ data class TextStylePreset(
     val innerShadowRadiusPx: Float = 4f,
     val skewX: Float = 0f,
     val skewY: Float = 0f,
-    val alignment: TextAlignMode = TextAlignMode.CENTER
+    val alignment: TextAlignMode = TextAlignMode.CENTER,
+    val isUnderline: Boolean = false,
+    val isHollow: Boolean = false,
+    val isVertical: Boolean = false
 ) {
     fun applyTo(layer: TextLayer): TextLayer = layer.copy(
         fontId = fontId,
@@ -66,7 +69,10 @@ data class TextStylePreset(
         innerShadowRadiusPx = innerShadowRadiusPx,
         skewX = skewX,
         skewY = skewY,
-        alignment = alignment
+        alignment = alignment,
+        isUnderline = isUnderline,
+        isHollow = isHollow,
+        isVertical = isVertical
     )
 
     companion object {
@@ -100,7 +106,10 @@ data class TextStylePreset(
             innerShadowRadiusPx = layer.innerShadowRadiusPx,
             skewX = layer.skewX,
             skewY = layer.skewY,
-            alignment = layer.alignment
+            alignment = layer.alignment,
+            isUnderline = layer.isUnderline,
+            isHollow = layer.isHollow,
+            isVertical = layer.isVertical
         )
     }
 }
@@ -197,6 +206,236 @@ object TextStylePresetStore {
             strokeWidthPx = 3f,
             backgroundColorHex = 0xD90A0D16L,
             shadowEnabled = false
+        ),
+        TextStylePreset(
+            id = "bi_fx_neon",
+            name = "Neon",
+            isBuiltIn = true,
+            fontId = "bebas_neue",
+            fontSizePx = 76f,
+            textColorHex = 0xFFE6FFFFL,
+            strokeColorHex = 0xFF00E5FFL,
+            strokeWidthPx = 4f,
+            shadowEnabled = true,
+            shadowColorHex = 0xFF00E5FFL,
+            shadowRadiusPx = 28f,
+            shadowOffsetX = 0f,
+            shadowOffsetY = 0f
+        ),
+        TextStylePreset(
+            id = "bi_fx_metallic",
+            name = "Metallic",
+            isBuiltIn = true,
+            fontId = "oswald",
+            fontSizePx = 74f,
+            textColorHex = 0xFFF2F6FAL,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFF606F85L,
+            strokeColorHex = 0xFF1F2937L,
+            strokeWidthPx = 5f,
+            innerShadowEnabled = true,
+            innerShadowRadiusPx = 4f,
+            depth3dPx = 5f,
+            depth3dColorHex = 0xFF2B3445L,
+            shadowEnabled = true
+        ),
+        TextStylePreset(
+            id = "bi_fx_gold",
+            name = "Gold",
+            isBuiltIn = true,
+            fontId = "playfair_display",
+            fontSizePx = 72f,
+            textColorHex = 0xFFFFF1A8L,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFFD97706L,
+            strokeColorHex = 0xFF451A03L,
+            strokeWidthPx = 4f,
+            innerShadowEnabled = true,
+            innerShadowRadiusPx = 3f,
+            depth3dPx = 7f,
+            depth3dColorHex = 0xFF5C2D04L,
+            shadowEnabled = true
+        ),
+        TextStylePreset(
+            id = "bi_fx_silver",
+            name = "Silver",
+            isBuiltIn = true,
+            fontId = "anton",
+            fontSizePx = 72f,
+            textColorHex = 0xFFFFFFFFL,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFF94A3B8L,
+            strokeColorHex = 0xFF0F172AL,
+            strokeWidthPx = 5f,
+            innerShadowEnabled = true,
+            innerShadowRadiusPx = 3f,
+            reflectionEnabled = true,
+            reflectionOpacity = 0.28f
+        ),
+        TextStylePreset(
+            id = "bi_fx_fire",
+            name = "Fire",
+            isBuiltIn = true,
+            fontId = "bangers",
+            fontSizePx = 80f,
+            textColorHex = 0xFFFFF59DL,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFFFF3D00L,
+            strokeColorHex = 0xFF4E0800L,
+            strokeWidthPx = 7f,
+            shadowEnabled = true,
+            shadowColorHex = 0xFFFF6D00L,
+            shadowRadiusPx = 24f,
+            shadowOffsetX = 0f,
+            shadowOffsetY = 0f
+        ),
+        TextStylePreset(
+            id = "bi_fx_ice",
+            name = "Ice",
+            isBuiltIn = true,
+            fontId = "plus_jakarta_sans",
+            fontSizePx = 72f,
+            textColorHex = 0xFFE0F7FAL,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFF29B6F6L,
+            strokeColorHex = 0xFF01579BL,
+            strokeWidthPx = 5f,
+            innerShadowEnabled = true,
+            innerShadowRadiusPx = 4f,
+            shadowEnabled = true,
+            shadowColorHex = 0xFF4FC3F7L,
+            shadowRadiusPx = 20f
+        ),
+        TextStylePreset(
+            id = "bi_fx_emboss",
+            name = "Emboss",
+            isBuiltIn = true,
+            fontId = "oswald",
+            fontSizePx = 72f,
+            textColorHex = 0xFFCBD5E1L,
+            strokeColorHex = 0xFFFFFFFFL,
+            strokeWidthPx = 2f,
+            innerShadowEnabled = true,
+            innerShadowRadiusPx = 6f,
+            shadowEnabled = true,
+            shadowColorHex = 0xCC0F172AL,
+            shadowRadiusPx = 5f,
+            shadowOffsetX = 3f,
+            shadowOffsetY = 3f
+        ),
+        TextStylePreset(
+            id = "bi_fx_bevel",
+            name = "Bevel",
+            isBuiltIn = true,
+            fontId = "anton",
+            fontSizePx = 74f,
+            textColorHex = 0xFFE2E8F0L,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFF64748BL,
+            strokeColorHex = 0xFFF8FAFC,
+            strokeWidthPx = 3f,
+            innerShadowEnabled = true,
+            innerShadowRadiusPx = 5f,
+            depth3dPx = 6f,
+            depth3dColorHex = 0xFF1E293BL,
+            depth3dAngleDeg = 45f
+        ),
+        TextStylePreset(
+            id = "bi_fx_retro",
+            name = "Retro",
+            isBuiltIn = true,
+            fontId = "pacifico",
+            fontSizePx = 70f,
+            textColorHex = 0xFFFFE0B2L,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFFFF6E40L,
+            strokeColorHex = 0xFF3E2723L,
+            strokeWidthPx = 5f,
+            depth3dPx = 10f,
+            depth3dColorHex = 0xFF00897BL,
+            depth3dAngleDeg = 135f,
+            skewX = -0.10f
+        ),
+        TextStylePreset(
+            id = "bi_fx_comic",
+            name = "Comic",
+            isBuiltIn = true,
+            fontId = "bangers",
+            fontSizePx = 80f,
+            textColorHex = 0xFFFFEA00L,
+            strokeColorHex = 0xFF000000L,
+            strokeWidthPx = 11f,
+            isAllCaps = true,
+            depth3dPx = 9f,
+            depth3dColorHex = 0xFFD50000L,
+            depth3dAngleDeg = 45f,
+            shadowEnabled = true,
+            shadowColorHex = 0xFF000000L,
+            shadowRadiusPx = 4f,
+            shadowOffsetX = 6f,
+            shadowOffsetY = 6f
+        ),
+        TextStylePreset(
+            id = "bi_fx_glitch",
+            name = "Glitch",
+            isBuiltIn = true,
+            fontId = "anton",
+            fontSizePx = 76f,
+            textColorHex = 0xFFFFFFFFL,
+            strokeColorHex = 0xFF00E5FFL,
+            strokeWidthPx = 4f,
+            isAllCaps = true,
+            depth3dPx = 6f,
+            depth3dColorHex = 0xFFFF1744L,
+            depth3dAngleDeg = 0f,
+            shadowEnabled = true,
+            shadowColorHex = 0xFF00E5FFL,
+            shadowRadiusPx = 6f,
+            shadowOffsetX = -5f,
+            shadowOffsetY = 0f
+        ),
+        TextStylePreset(
+            id = "bi_fx_outline",
+            name = "Outline",
+            isBuiltIn = true,
+            fontId = "anton",
+            fontSizePx = 78f,
+            textColorHex = 0xFFFFFFFFL,
+            strokeColorHex = 0xFF00D2FFL,
+            strokeWidthPx = 6f,
+            isAllCaps = true,
+            isHollow = true,
+            shadowEnabled = true,
+            shadowColorHex = 0x8800D2FFL,
+            shadowRadiusPx = 12f
+        ),
+        TextStylePreset(
+            id = "bi_fx_gradient",
+            name = "Gradient",
+            isBuiltIn = true,
+            fontId = "plus_jakarta_sans",
+            fontSizePx = 72f,
+            textColorHex = 0xFF7C4DFFL,
+            gradientEnabled = true,
+            gradientEndColorHex = 0xFF00E5FFL,
+            strokeColorHex = 0xFF0A0D16L,
+            strokeWidthPx = 4f,
+            shadowEnabled = true
+        ),
+        TextStylePreset(
+            id = "bi_fx_3d_depth",
+            name = "3D Depth",
+            isBuiltIn = true,
+            fontId = "anton",
+            fontSizePx = 78f,
+            textColorHex = 0xFFFFFFFFL,
+            strokeColorHex = 0xFF1E1B4BL,
+            strokeWidthPx = 5f,
+            depth3dPx = 14f,
+            depth3dColorHex = 0xFF6C5CE7L,
+            depth3dAngleDeg = 55f,
+            shadowEnabled = true,
+            shadowRadiusPx = 14f
         )
     )
 
@@ -241,7 +480,10 @@ object TextStylePresetStore {
                             innerShadowRadiusPx = o.optDouble("innerShadowRadiusPx", 4.0).toFloat(),
                             skewX = o.optDouble("skewX", 0.0).toFloat(),
                             skewY = o.optDouble("skewY", 0.0).toFloat(),
-                            alignment = align
+                            alignment = align,
+                            isUnderline = o.optBoolean("isUnderline", false),
+                            isHollow = o.optBoolean("isHollow", false),
+                            isVertical = o.optBoolean("isVertical", false)
                         )
                     )
                 }
@@ -284,6 +526,9 @@ object TextStylePresetStore {
                     put("skewX", p.skewX.toDouble())
                     put("skewY", p.skewY.toDouble())
                     put("alignment", p.alignment.name)
+                    put("isUnderline", p.isUnderline)
+                    put("isHollow", p.isHollow)
+                    put("isVertical", p.isVertical)
                 })
             }
             file.writeText(arr.toString())

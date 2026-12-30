@@ -30,7 +30,8 @@ class AnimatedTextOverlayRenderer(
     private val width: Int,
     private val height: Int,
     private val textClips: List<TextOverlayClip>,
-    private val customFonts: List<AppFont>
+    private val customFonts: List<AppFont>,
+    private val targetFps: Int = 30
 ) : BitmapOverlay() {
 
     private val frameBitmap: Bitmap = Bitmap.createBitmap(
@@ -55,8 +56,9 @@ class AnimatedTextOverlayRenderer(
             return frameBitmap
         }
 
-        // Quantize to ~30fps frame key so identical timestamps reuse the rasterized frame
-        val frameBucket = timeMs / 33L
+        // Quantize to export fps bucket so identical timestamps reuse the rasterized frame without downgrading 60fps exports
+        val bucketMs = (1000L / targetFps.coerceIn(15, 60)).coerceAtLeast(16L)
+        val frameBucket = timeMs / bucketMs
         val key = "${frameBucket}_${active.joinToString(",") { it.id }}"
         if (key == lastRenderedKey) return frameBitmap
         lastRenderedKey = key
@@ -77,19 +79,17 @@ class AnimatedTextOverlayRenderer(
                 fallbackOpacity = tc.opacity
             )
 
-            val shownText = if (anim.visibleCharFraction < 1f) {
-                val count = (tc.text.length * anim.visibleCharFraction).roundToInt().coerceIn(1, tc.text.length)
-                tc.text.take(count)
-            } else tc.text
+            val shownText = KeyframeEngine.resolveAnimatedText(tc.text, anim)
 
             val finalAlpha = (kf.opacity * anim.opacity).coerceIn(0f, 1f)
             if (finalAlpha <= 0.01f) return@forEach
 
             val finalScale = (kf.scale * anim.scale).coerceIn(0.1f, 5f)
+            val finalRotation = kf.rotationDeg + anim.rotationDeg
             val cx = (kf.x + anim.translateXFraction) * width
             val cy = (kf.y + anim.translateYFraction) * height
 
-            drawCaption(tc, shownText, cx, cy, finalScale, kf.rotationDeg, finalAlpha)
+            drawCaption(tc, shownText, cx, cy, finalScale, finalRotation, finalAlpha)
         }
         return frameBitmap
     }
@@ -110,6 +110,9 @@ class AnimatedTextOverlayRenderer(
             textSize = tc.fontSizeSp * 2.2f * scaleFactor
             color = tc.textColorHex.toInt()
             this.alpha = alphaInt
+            if (tc.shadowEnabled && tc.strokeWidthPx <= 0.5f) {
+                setShadowLayer(8f * scaleFactor, 0f, 4f * scaleFactor, Color.argb(alphaInt, 0, 0, 0))
+            }
         }
         val maxW = (width * 0.88f).toInt().coerceAtLeast(100)
         val layout = StaticLayout.Builder.obtain(text, 0, text.length, fillPaint, maxW)

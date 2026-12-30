@@ -146,6 +146,7 @@ object CutoutEngine {
             featherPx.coerceIn(0f, 24f)
         }
 
+        var tempScaledOriginal: Bitmap? = null
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = strokeWidthPx
@@ -158,7 +159,9 @@ object CutoutEngine {
                 val matchedOriginal = if (original.width == out.width && original.height == out.height) {
                     original
                 } else {
-                    Bitmap.createScaledBitmap(original, out.width, out.height, true)
+                    Bitmap.createScaledBitmap(original, out.width, out.height, true).also {
+                        tempScaledOriginal = it
+                    }
                 }
                 shader = BitmapShader(matchedOriginal, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             } else {
@@ -167,27 +170,32 @@ object CutoutEngine {
             }
         }
 
-        if (normalizedPoints.size == 1) {
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(
-                normalizedPoints[0].first * w,
-                normalizedPoints[0].second * h,
-                strokeWidthPx / 2f,
-                paint
-            )
-        } else {
-            val path = Path().apply {
-                moveTo(normalizedPoints[0].first * w, normalizedPoints[0].second * h)
-                for (i in 1 until normalizedPoints.size) {
-                    val prev = normalizedPoints[i - 1]
-                    val curr = normalizedPoints[i]
-                    val mx = (prev.first + curr.first) * 0.5f * w
-                    val my = (prev.second + curr.second) * 0.5f * h
-                    quadTo(prev.first * w, prev.second * h, mx, my)
+        try {
+            if (normalizedPoints.size == 1) {
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(
+                    normalizedPoints[0].first * w,
+                    normalizedPoints[0].second * h,
+                    strokeWidthPx / 2f,
+                    paint
+                )
+            } else {
+                val path = Path().apply {
+                    moveTo(normalizedPoints[0].first * w, normalizedPoints[0].second * h)
+                    for (i in 1 until normalizedPoints.size) {
+                        val prev = normalizedPoints[i - 1]
+                        val curr = normalizedPoints[i]
+                        val mx = (prev.first + curr.first) * 0.5f * w
+                        val my = (prev.second + curr.second) * 0.5f * h
+                        quadTo(prev.first * w, prev.second * h, mx, my)
+                    }
+                    lineTo(normalizedPoints.last().first * w, normalizedPoints.last().second * h)
                 }
-                lineTo(normalizedPoints.last().first * w, normalizedPoints.last().second * h)
+                canvas.drawPath(path, paint)
             }
-            canvas.drawPath(path, paint)
+        } finally {
+            paint.shader = null
+            tempScaledOriginal?.let { if (!it.isRecycled) it.recycle() }
         }
         return out
     }
@@ -271,12 +279,8 @@ object CutoutEngine {
                     }
                 }
 
-                // Contract outer fringe alpha slightly & blend edge RGB toward interior color
-                val newAlpha = if (minAlpha == 0 && a < 250) {
-                    (minAlpha * 0.25f).toInt()
-                } else {
-                    minAlpha
-                }
+                // Contract outer fringe alpha to remove bright background halos
+                val newAlpha = minAlpha
                 if (newAlpha == 0) {
                     dst[idx] = 0
                 } else if (foundOpaque && a < 240) {

@@ -833,6 +833,30 @@ class VideoEditorViewModel(
         _uiState.value = _uiState.value.copy(statusMessage = "Caption start snapped to ${com.example.core.common.formatTimeMs(now)}")
     }
 
+    fun importSrtSubtitles(rawSrt: String, defaultFontId: String = "noto_sans_telugu"): Int {
+        val parsed = com.example.core.video.SrtSubtitleCodec.parseSrt(rawSrt, defaultFontId = defaultFontId)
+        if (parsed.isEmpty()) {
+            _uiState.value = _uiState.value.copy(statusMessage = "No valid SRT cues found")
+            return 0
+        }
+        commit { doc ->
+            var next = doc
+            parsed.forEach { clip -> next = TimelineEngine.addTextClip(next, clip) }
+            next
+        }
+        _uiState.value = _uiState.value.copy(
+            selectedTextClipId = parsed.first().id,
+            activeTool = "TEXT",
+            statusMessage = "Imported ${parsed.size} SRT subtitle cue(s)"
+        )
+        return parsed.size
+    }
+
+    fun exportSrtSubtitles(): String {
+        val clips = _uiState.value.project.tracks.flatMap { it.textClips }
+        return com.example.core.video.SrtSubtitleCodec.exportSrt(clips)
+    }
+
     fun snapSelectedTextEndToPlayhead() {
         val selId = _uiState.value.selectedTextClipId ?: return
         val now = playhead.positionMs.value

@@ -33,12 +33,15 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -438,6 +441,65 @@ internal fun VideoClipPanel(
 @Composable
 internal fun VideoTextPanel(state: VideoEditorUiState, viewModel: VideoEditorViewModel, fonts: List<AppFont>) {
     var dialogueLang by remember { mutableStateOf("TE") }
+    var showSrtDialog by remember { mutableStateOf(false) }
+    var srtDraft by remember { mutableStateOf("") }
+    val ctx = LocalContext.current
+    if (showSrtDialog) {
+        AlertDialog(
+            onDismissRequest = { showSrtDialog = false },
+            title = { Text("SRT Subtitles (EN / TE / HI)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Paste SRT cues below to import onto the timeline, or copy current captions as UTF-8 SRT.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = srtDraft,
+                        onValueChange = { srtDraft = it },
+                        label = { Text("SRT text") },
+                        placeholder = { Text("1\n00:00:00,000 --> 00:00:02,500\nఇది మామూలు కాదు!") },
+                        minLines = 5,
+                        maxLines = 9,
+                        modifier = Modifier.fillMaxWidth().testTag("vid_srt_text_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.importSrtSubtitles(srtDraft)
+                        showSrtDialog = false
+                    },
+                    modifier = Modifier.testTag("vid_srt_import_confirm")
+                ) {
+                    Text("Import")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            val exported = viewModel.exportSrtSubtitles()
+                            srtDraft = exported
+                            if (exported.isNotBlank()) {
+                                val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Brahmi SRT", exported))
+                                android.widget.Toast.makeText(ctx, "Copied SRT to clipboard", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                android.widget.Toast.makeText(ctx, "No captions to export yet", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.testTag("vid_srt_export_copy")
+                    ) {
+                        Text("Copy SRT")
+                    }
+                    TextButton(onClick = { showSrtDialog = false }) { Text("Close") }
+                }
+            }
+        )
+    }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
@@ -445,6 +507,15 @@ internal fun VideoTextPanel(state: VideoEditorUiState, viewModel: VideoEditorVie
                 FilterChip(selected = false, onClick = { viewModel.addTextOverlay("Subtitle line", true) }, label = { Text("+ Subtitle") })
                 FilterChip(selected = false, onClick = { viewModel.addTextOverlay("ఇది మామూలు కాదు!", false, "noto_sans_telugu") }, label = { Text("+ Telugu") })
                 FilterChip(selected = false, onClick = { viewModel.addTextOverlay("क्या बात है भाई!", false, "noto_sans_devanagari") }, label = { Text("+ Hindi") })
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        srtDraft = viewModel.exportSrtSubtitles()
+                        showSrtDialog = true
+                    },
+                    label = { Text("SRT", maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("vid_text_srt_chip")
+                )
                 if (state.selectedTextClip != null) {
                     FilterChip(
                         selected = false,

@@ -15,7 +15,8 @@ data class EvaluatedTransform(
     val opacity: Float = 1f,
     val translateXFraction: Float = 0f,
     val translateYFraction: Float = 0f,
-    val visibleCharFraction: Float = 1f
+    val visibleCharFraction: Float = 1f,
+    val visibleWordFraction: Float = 1f
 )
 
 /**
@@ -93,7 +94,40 @@ object KeyframeEngine {
                 val pulse = 1f + sin((offsetMs / 280f)) * 0.06f
                 EvaluatedTransform(scale = pulse)
             }
+            CaptionAnimationPreset.SHAKE -> {
+                val shakeX = sin(offsetMs / 42f) * 0.018f
+                val shakeRot = sin(offsetMs / 55f) * 4.5f
+                EvaluatedTransform(translateXFraction = shakeX, rotationDeg = shakeRot)
+            }
+            CaptionAnimationPreset.ROTATE -> {
+                val eased = 1f - (1f - introT).pow(3)
+                EvaluatedTransform(
+                    scale = 0.55f + eased * 0.45f,
+                    rotationDeg = (1f - eased) * -360f,
+                    opacity = introT
+                )
+            }
+            CaptionAnimationPreset.WORD_BY_WORD -> {
+                val frac = (offsetMs.toFloat() / (dur * 0.72f)).coerceIn(0.05f, 1f)
+                EvaluatedTransform(visibleWordFraction = frac)
+            }
         }
+    }
+
+    /** Shared text-reveal helper used by both VideoEditorPreview and AnimatedTextOverlayRenderer. */
+    fun resolveAnimatedText(fullText: String, anim: EvaluatedTransform): String {
+        if (fullText.isEmpty()) return fullText
+        if (anim.visibleWordFraction < 1f) {
+            val words = fullText.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) return fullText
+            val count = kotlin.math.ceil(words.size * anim.visibleWordFraction).toInt().coerceIn(1, words.size)
+            return words.take(count).joinToString(" ")
+        }
+        if (anim.visibleCharFraction < 1f) {
+            val count = kotlin.math.ceil(fullText.length * anim.visibleCharFraction).toInt().coerceIn(1, fullText.length)
+            return fullText.take(count)
+        }
+        return fullText
     }
 
     private fun applyEasing(t: Float, easing: KeyframeEasing): Float = when (easing) {

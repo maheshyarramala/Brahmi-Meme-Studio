@@ -75,7 +75,7 @@ import com.example.ui.theme.StudioCoral
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Byte-sized LRU cache (16 MB max) so scrolling through all 64 templates stays fast without risking OOM. */
+/** Byte-sized LRU cache (16 MB max) so scrolling through all 71 templates stays fast without risking OOM. */
 internal object TemplatePreviewCache {
     private const val MAX_CACHE_BYTES = 16 * 1024 * 1024
     val bitmaps = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {

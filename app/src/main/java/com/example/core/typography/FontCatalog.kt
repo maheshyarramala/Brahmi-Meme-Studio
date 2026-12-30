@@ -156,12 +156,21 @@ object FontCatalog {
         return FontFamily(Font(res, FontWeight.Normal))
     }
 
-    /** Auto-picks a script-safe font ID if text contains Telugu or Devanagari characters. */
-    fun pickFontIdForText(preferredFontId: String, text: String): String {
+    /** Auto-picks a script-safe font ID if text contains Telugu or Devanagari characters, preserving custom fonts that declare support. */
+    fun pickFontIdForText(preferredFontId: String, text: String, customFonts: List<AppFont> = emptyList()): String {
+        val preferredCustom = customFonts.find { it.id == preferredFontId }
         val hasTelugu = text.any { it.code in 0x0C00..0x0C7F }
-        if (hasTelugu && preferredFontId != "noto_sans_telugu") return "noto_sans_telugu"
+        if (hasTelugu && preferredFontId != "noto_sans_telugu") {
+            if (preferredCustom?.scripts?.contains(FontScript.TELUGU) != true) {
+                return "noto_sans_telugu"
+            }
+        }
         val hasDevanagari = text.any { it.code in 0x0900..0x097F }
-        if (hasDevanagari && preferredFontId != "noto_sans_devanagari") return "noto_sans_devanagari"
+        if (hasDevanagari && preferredFontId != "noto_sans_devanagari") {
+            if (preferredCustom?.scripts?.contains(FontScript.HINDI) != true) {
+                return "noto_sans_devanagari"
+            }
+        }
         return preferredFontId
     }
 
@@ -174,14 +183,22 @@ object FontCatalog {
         bold: Boolean = false,
         italic: Boolean = false
     ): Typeface {
-        val effectiveId = pickFontIdForText(fontId, textForFallback)
-        val cacheKey = "${effectiveId}_${bold}_${italic}"
-        typefaceCache[cacheKey]?.let { return it }
-
+        val effectiveId = pickFontIdForText(fontId, textForFallback, customFonts)
         val custom = customFonts.find { it.id == effectiveId }
+        val customFile = custom?.customFilePath?.let { File(it) }?.takeIf { it.exists() }
+        val isBundled = fontResId(effectiveId) != null
+        val cacheKey = if (customFile != null) {
+            "${effectiveId}_${customFile.absolutePath}_${customFile.lastModified()}_${bold}_${italic}"
+        } else {
+            "${effectiveId}_${bold}_${italic}"
+        }
+        if (isBundled || customFile != null) {
+            typefaceCache[cacheKey]?.let { return it }
+        }
+
         val baseTypeface = when {
-            custom?.customFilePath != null && File(custom.customFilePath).exists() -> {
-                runCatching { Typeface.createFromFile(custom.customFilePath) }
+            customFile != null -> {
+                runCatching { Typeface.createFromFile(customFile) }
                     .getOrDefault(Typeface.DEFAULT_BOLD)
             }
             else -> {
@@ -197,11 +214,36 @@ object FontCatalog {
             else -> Typeface.NORMAL
         }
         val styled = Typeface.create(baseTypeface, style)
-        typefaceCache[cacheKey] = styled
+        if (isBundled || customFile != null) {
+            typefaceCache[cacheKey] = styled
+        }
         return styled
     }
 
     fun clearCache() {
         typefaceCache.clear()
+    }
+
+    /**
+     * Validates that a user-imported file is a non-empty TrueType/OpenType/TTC font
+     * by checking the SFNT magic header bytes and verifying Typeface.createFromFile succeeds.
+     */
+    fun isValidFontFile(file: File): Boolean {
+        if (!file.exists() || !file.isFile || file.length() < 12L) return false
+        val headerValid = runCatching {
+            val header = ByteArray(4)
+            file.inputStream().use { input ->
+                if (input.read(header) != 4) return false
+            }
+            val b0 = header[0].toInt() and 0xFF
+            val b1 = header[1].toInt() and 0xFF
+            val b2 = header[2].toInt() and 0xFF
+            val b3 = header[3].toInt() and 0xFF
+            val isTrueType = b0 == 0x00 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00
+            val sig = String(header, Charsets.US_ASCII)
+            isTrueType || sig == "OTTO" || sig == "true" || sig == "typ1" || sig == "ttcf"
+        }.getOrDefault(false)
+        if (!headerValid) return false
+        return runCatching { Typeface.createFromFile(file) }.isSuccess
     }
 }

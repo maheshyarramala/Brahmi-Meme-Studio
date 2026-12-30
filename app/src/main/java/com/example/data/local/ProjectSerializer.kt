@@ -146,6 +146,9 @@ object ProjectSerializer {
                     obj.put("fontWeight", layer.fontWeight)
                     obj.put("isItalic", layer.isItalic)
                     obj.put("isAllCaps", layer.isAllCaps)
+                    obj.put("isUnderline", layer.isUnderline)
+                    obj.put("isHollow", layer.isHollow)
+                    obj.put("isVertical", layer.isVertical)
                     obj.put("textColorHex", layer.textColorHex)
                     obj.put("highlightColorHex", layer.highlightColorHex)
                     obj.put("gradientEnabled", layer.gradientEnabled)
@@ -366,6 +369,9 @@ object ProjectSerializer {
                             fontWeight = obj.optInt("fontWeight", 700),
                             isItalic = obj.optBoolean("isItalic", false),
                             isAllCaps = obj.optBoolean("isAllCaps", false),
+                            isUnderline = obj.optBoolean("isUnderline", false),
+                            isHollow = obj.optBoolean("isHollow", false),
+                            isVertical = obj.optBoolean("isVertical", false),
                             textColorHex = obj.optLong("textColorHex", 0xFFFFFFFF),
                             highlightColorHex = obj.optLong("highlightColorHex", 0xFFFFE02AL),
                             gradientEnabled = obj.optBoolean("gradientEnabled", false),

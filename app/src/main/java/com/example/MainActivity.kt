@@ -383,11 +383,31 @@ private fun MemeStudioRoot(
                 },
                 onImportCustomFontUri = { uri ->
                     scope.launch {
-                        runCatching {
-                            val (file, name) = container.mediaFileManager.copyUriToPrivateStorage(
-                                uri, container.mediaFileManager.fontsDir, "ttf"
-                            )
-                            container.fontRepository.addCustomFont(name, file.absolutePath)
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val (file, name) = container.mediaFileManager.copyUriToPrivateStorage(
+                                    uri, container.mediaFileManager.fontsDir, "ttf"
+                                )
+                                val validFont = com.example.core.typography.FontCatalog.isValidFontFile(file)
+                                if (!validFont) {
+                                    file.delete()
+                                    error("Invalid or corrupted TTF/OTF font file")
+                                }
+                                container.fontRepository.addCustomFont(name, file.absolutePath)
+                            }
+                        }
+                        result.onSuccess { font ->
+                            android.widget.Toast.makeText(
+                                context,
+                                "Imported font \"${font.displayName}\"",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }.onFailure { err ->
+                            android.widget.Toast.makeText(
+                                context,
+                                err.message ?: "Could not import font file",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                 },

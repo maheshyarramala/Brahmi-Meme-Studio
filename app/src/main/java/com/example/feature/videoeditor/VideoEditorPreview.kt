@@ -637,9 +637,7 @@ internal fun VideoPreviewStage(
                         fallbackX = tc.x,
                         fallbackY = tc.y
                     )
-                    val shownText = if (anim.visibleCharFraction < 1f) {
-                        tc.text.take((tc.text.length * anim.visibleCharFraction).toInt().coerceAtLeast(1))
-                    } else tc.text
+                    val shownText = KeyframeEngine.resolveAnimatedText(tc.text, anim)
                     val isSelected = tc.id == state.selectedTextClipId
 
                     val pxX = (kf.x + anim.translateXFraction) * viewportW
@@ -675,7 +673,7 @@ internal fun VideoPreviewStage(
                                 alpha = (tc.opacity * anim.opacity * kf.opacity).coerceIn(0f, 1f)
                                 scaleX = kf.scale * anim.scale
                                 scaleY = kf.scale * anim.scale
-                                rotationZ = tc.rotationDeg + kf.rotationDeg
+                                rotationZ = tc.rotationDeg + kf.rotationDeg + anim.rotationDeg
                             }
                             .then(if (isSelected) Modifier.border(1.5.dp, ElectricCyan, RoundedCornerShape(8.dp)) else Modifier)
                             .background(Color(tc.backgroundColorHex), RoundedCornerShape(8.dp))

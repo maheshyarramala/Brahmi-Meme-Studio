@@ -25,7 +25,7 @@
 ## Features
 
 - **Home Studio:** Quick create buttons (Image & Video), social canvas presets, recent projects, favorite templates, Font Studio shortcut.
-- **64 Editable Templates & 72 Stickers:** Offline curated catalog with search and category filters.
+- **71 Editable Templates & 72 Stickers:** Offline curated catalog with search and category filters (64 standard meme templates + 7 creator styles).
 - **Image Meme Editor:** Unlimited editable layers (text, image, sticker, shape, speech bubble), drag/resize/rotate, top/bottom captions, gradients/outlines/shadows, crop/flip/rotate, brightness/contrast/saturation/blur/grayscale filters, undo/redo, autosave, PNG/JPG/WebP export.
 - **Multi-Track Video Editor:** Main video track, additional PiP/video overlay tracks, image overlay tracks, animated captions, multiple audio tracks/SFX with fade and volume controls, playback preview, and MP4 export.
 - **Font Studio:** 12 bundled Google Fonts (`res/font/*.ttf`) including **Anton**, **Bebas Neue**, **Oswald**, **Roboto**, **Open Sans**, **Lato**, **Playfair Display**, **Pacifico**, **Bangers**, **Plus Jakarta Sans**, **Noto Sans Telugu**, and **Noto Sans Devanagari**, plus local `.ttf`/`.otf` import via SAF.

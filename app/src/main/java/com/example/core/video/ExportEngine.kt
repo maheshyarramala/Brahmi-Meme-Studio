@@ -121,8 +121,11 @@ class ExportEngine(
         activeSession = session
 
         val outputFile = mediaFileManager.createExportFile(project.title, "mp4")
-        val targetW = if (project.canvasWidthPx >= project.canvasHeightPx) config.resolution.longSidePx else config.resolution.shortSidePx
-        val targetH = if (project.canvasWidthPx >= project.canvasHeightPx) config.resolution.shortSidePx else config.resolution.longSidePx
+        val (targetW, targetH) = computeExportDimensions(
+            canvasWidthPx = project.canvasWidthPx,
+            canvasHeightPx = project.canvasHeightPx,
+            resolution = config.resolution
+        )
         val resLabel = "${targetW}×${targetH} • ${config.fps}fps"
 
         val sequences = mutableListOf<EditedMediaItemSequence>()
@@ -267,7 +270,14 @@ class ExportEngine(
             Presentation.createForWidthAndHeight(targetW, targetH, presentationMode)
         )
         if (allTextClips.isNotEmpty()) {
-            val textOverlay = AnimatedTextOverlayRenderer(context, targetW, targetH, allTextClips, customFonts)
+            val textOverlay = AnimatedTextOverlayRenderer(
+                context = context,
+                width = targetW,
+                height = targetH,
+                textClips = allTextClips,
+                customFonts = customFonts,
+                targetFps = config.fps
+            )
             session.textOverlay = textOverlay
             compositionVideoEffects.add(OverlayEffect(ImmutableList.of<TextureOverlay>(textOverlay)))
         }
@@ -640,5 +650,48 @@ class ExportEngine(
             val stat = StatFs(context.filesDir.absolutePath)
             stat.availableBytes
         }.getOrDefault(-1L)
+    }
+
+    companion object {
+        /**
+         * Computes even, H.264-compatible export dimensions preserving the project's true aspect ratio
+         * so 1:1 exports square and 4:5 exports 4:5 instead of forcing 16:9 / 9:16.
+         */
+        fun computeExportDimensions(
+            canvasWidthPx: Int,
+            canvasHeightPx: Int,
+            resolution: com.example.domain.model.VideoResolutionPreset
+        ): Pair<Int, Int> {
+            val safeW = canvasWidthPx.coerceAtLeast(1)
+            val safeH = canvasHeightPx.coerceAtLeast(1)
+            val aspect = safeW.toFloat() / safeH.toFloat()
+            val shortSide = resolution.shortSidePx.coerceAtLeast(64)
+            val longSide = resolution.longSidePx.coerceAtLeast(shortSide)
+
+            val rawW: Int
+            val rawH: Int
+            if (aspect >= 1f) {
+                val scaledW = kotlin.math.round(shortSide * aspect).toInt()
+                if (scaledW <= longSide) {
+                    rawW = scaledW
+                    rawH = shortSide
+                } else {
+                    rawW = longSide
+                    rawH = kotlin.math.round(longSide / aspect).toInt()
+                }
+            } else {
+                val scaledH = kotlin.math.round(shortSide / aspect).toInt()
+                if (scaledH <= longSide) {
+                    rawW = shortSide
+                    rawH = scaledH
+                } else {
+                    rawW = kotlin.math.round(longSide * aspect).toInt()
+                    rawH = longSide
+                }
+            }
+            val evenW = (rawW.coerceAtLeast(64) / 2) * 2
+            val evenH = (rawH.coerceAtLeast(64) / 2) * 2
+            return evenW to evenH
+        }
     }
 }
